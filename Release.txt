@@ -1,4 +1,4 @@
-# Cob Language v0.1.1 (beta)
+# Cob Language v0.2.0 (beta)
 
 ## Overview
 
