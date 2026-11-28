@@ -28,12 +28,14 @@ ARG UBUNTU_VERSION=24.04
 # ---- build: compile everything, and run the regression suite -----------------
 FROM ubuntu:${UBUNTU_VERSION} AS build
 ENV DEBIAN_FRONTEND=noninteractive
+ENV PATH="/root/.cargo/bin:${PATH}"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         make \
-        cargo \
-        rustc \
+        curl \
         ca-certificates \
+    && curl --proto '=https' --tlsv1.2 -sSf https://rustup.rs | sh -s -- -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
