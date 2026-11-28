@@ -27,11 +27,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # OpenGL dev headers for GLFW's X11 backend) + Xvfb so a real (virtual)
 # display is available for barn_open() to actually open a window against,
 # same as .github/workflows/build.yml's test_extensions job does.
+ENV PATH="/root/.cargo/bin:${PATH}"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         make \
-        cargo \
-        rustc \
+        curl \
         libx11-dev \
         libxrandr-dev \
         libxinerama-dev \
@@ -40,6 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1-mesa-dev \
         xvfb \
         ca-certificates \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /cob
