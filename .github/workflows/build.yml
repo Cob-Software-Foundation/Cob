@@ -248,7 +248,7 @@ jobs:
       shell: bash
       run: rustup target add "${{ matrix.rust_target }}"
 
-    - name: Compile cob, farmer, and popcorn_comp (via Makefile)
+    - name: Compile cob, farmer, popcorn_comp, and cob_crash (via Makefile)
       shell: bash
       run: |
         set -euo pipefail
@@ -289,7 +289,7 @@ jobs:
 
         # the free tools + the standard library (porch cornmath kernels almanac
         # granary pantry) in bin/ and bin/lib/
-        make cob_interp farmer popcorn_comp stdlib ${TARGETARG[@]+"${TARGETARG[@]}"}
+        make cob_interp farmer popcorn_comp cob_crash stdlib ${TARGETARG[@]+"${TARGETARG[@]}"}
 
         if [ "${{ matrix.full_build }}" = "true" ]; then
           # barn (raylib windows) needs a display stack, so only the full builds have it
@@ -301,6 +301,8 @@ jobs:
         cp "bin/cob_interp${EXE_SUF}" "dist/${{ matrix.output_name }}"
         cp "bin/farmer${EXE_SUF}"       "dist/${{ matrix.farmer_output_name }}"
         cp "bin/popcorn_comp${EXE_SUF}" "dist/${{ matrix.popcorn_output_name }}"
+        # the crash reporter: cob launches it (from its own folder) when it crashes
+        cp "bin/cob_crash${EXE_SUF}"    "dist/cob_crash${EXE_SUF}"
 
         # license-gated builds, only once the maintainer has committed the PUBLIC key
         if [ -f keys/drm_pubkeys.txt ]; then
@@ -355,6 +357,7 @@ jobs:
         cp dist/${{ matrix.output_name }} staging/${{ matrix.archive_name }}/
         cp dist/${{ matrix.farmer_output_name }} staging/${{ matrix.archive_name }}/
         cp dist/${{ matrix.popcorn_output_name }} staging/${{ matrix.archive_name }}/
+        cp dist/cob_crash* staging/${{ matrix.archive_name }}/
 
         # The standard library (shuck porch, cornmath, ...): one shared library
         # per module plus its .cob wrapper, found in lib/ next to the binary.
@@ -608,7 +611,7 @@ jobs:
     - uses: actions/checkout@v6
 
     - name: Read version
-      run: echo "VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
+      run: echo "VERSION=$(tr -d '[:space:]' < VERSION | tr '-' '~')" >> "$GITHUB_ENV"  # 1.0.0-rc1 -> 1.0.0~rc1: dpkg sorts it BEFORE 1.0.0
 
     - name: Download the Linux builds
       uses: actions/download-artifact@v4
@@ -630,20 +633,20 @@ jobs:
           arch="${pair##*:}"
           unzip -q "linux-zips/${archive}.zip" -d "unz"
           src="unz/${archive}"
-          for f in cob farmer popcorn_comp; do
+          for f in cob farmer popcorn_comp cob_crash; do
             test -f "$src/$f" || { echo "::error::$f is missing from ${archive}.zip"; exit 1; }
           done
           test -f "$src/zig/zig" || { echo "::error::bundled zig is missing from ${archive}.zip"; exit 1; }
           test -d "$src/lib" || { echo "::error::the standard library (lib/) is missing from ${archive}.zip"; exit 1; }
 
           mkdir -p "$PKG/usr/lib/cob/$arch"
-          cp -a "$src/cob" "$src/farmer" "$src/popcorn_comp" "$src/zig" "$src/lib" "$PKG/usr/lib/cob/$arch/"
-          chmod 755 "$PKG/usr/lib/cob/$arch/cob" "$PKG/usr/lib/cob/$arch/farmer" "$PKG/usr/lib/cob/$arch/popcorn_comp"
+          cp -a "$src/cob" "$src/farmer" "$src/popcorn_comp" "$src/cob_crash" "$src/zig" "$src/lib" "$PKG/usr/lib/cob/$arch/"
+          chmod 755 "$PKG/usr/lib/cob/$arch/cob" "$PKG/usr/lib/cob/$arch/farmer" "$PKG/usr/lib/cob/$arch/popcorn_comp" "$PKG/usr/lib/cob/$arch/cob_crash"
 
           # Licenses and docs are architecture-independent: take them from one build.
           if [ "$arch" = "amd64" ]; then
             find "$src" -mindepth 1 -maxdepth 1 \
-              ! -name cob ! -name farmer ! -name popcorn_comp ! -name zig ! -name lib \
+              ! -name cob ! -name farmer ! -name popcorn_comp ! -name cob_crash ! -name zig ! -name lib \
               -exec cp -r {} "$PKG/usr/share/doc/cob/" \;
           fi
         done
@@ -653,7 +656,7 @@ jobs:
         # Launchers. They exec the real binary by its full path, so
         # popcorn_comp (which locates its bundled zig/ through
         # /proc/self/exe) finds the zig that sits next to it.
-        for tool in cob farmer popcorn_comp; do
+        for tool in cob farmer popcorn_comp cob_crash; do
           printf '#!/bin/sh\nexec /usr/lib/cob/current/%s "$@"\n' "$tool" > "$PKG/usr/bin/$tool"
           chmod 755 "$PKG/usr/bin/$tool"
         done
@@ -881,7 +884,7 @@ jobs:
     - uses: actions/checkout@v6
 
     - name: Read version
-      run: echo "VERSION=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_ENV"
+      run: echo "VERSION=$(tr -d '[:space:]' < VERSION | tr '-' '~')" >> "$GITHUB_ENV"  # 1.0.0-rc1 -> 1.0.0~rc1: dpkg sorts it BEFORE 1.0.0
 
     - name: Download the signed .deb
       uses: actions/download-artifact@v4
@@ -1028,6 +1031,8 @@ jobs:
         tag_name: v${{ steps.version.outputs.version }}
         name: Cob v${{ steps.version.outputs.version }}
         body_path: Release.txt
-        make_latest: true
+        # a version with a '-' (1.0.0-rc1) is a pre-release and must not become "latest"
+        prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+        make_latest: ${{ !contains(steps.version.outputs.version, '-') }}
         files: |
           all-binaries/*

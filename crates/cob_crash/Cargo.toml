@@ -1,0 +1,10 @@
+[package]
+name = "cob_crash"
+description = "The Cob crash reporter: writes a .dmp for a crashed cob process and uploads it"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+# No dependencies on purpose: the network step spawns curl / PowerShell exactly
+# like farmer does, so the toolchain stays free of an HTTP/TLS library.
+[dependencies]

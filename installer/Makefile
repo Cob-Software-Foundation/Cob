@@ -56,11 +56,12 @@ all: $(FINAL_SETUP)
 # but without their wrapper folder.
 payload: $(PAYLOAD_ZIP)
 $(PAYLOAD_ZIP):
-	$(MAKE) -C .. cob_interp popcorn_comp stdlib
+	$(MAKE) -C .. cob_interp popcorn_comp cob_crash stdlib
 	rm -rf stage $(PAYLOAD_ZIP)
 	mkdir -p stage/lib stage/legal
 	cp ../bin/cob_interp$(EXE_EXT) stage/cob$(EXE_EXT)
 	cp ../bin/popcorn_comp$(EXE_EXT) stage/
+	cp ../bin/cob_crash$(EXE_EXT) stage/
 	cp ../bin/lib/* stage/lib/
 	cp ../LICENSE.md ../VERSION ../README.md stage/
 	cp ../legal/license_raylib.terms ../legal/license_raygui.terms stage/legal/

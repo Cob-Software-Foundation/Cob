@@ -18,7 +18,8 @@ make wasm-test       # build the browser module, check it against native under N
 make TARGET=<triple> # cross-compile (rustup target add <triple> first)
 ```
 
-`make test` must end with `19 passed, 0 failed` and exit 0. Run the interpreter
+`make test` must end with `0 failed` and exit 0 (the passed count depends on whether a
+C compiler, python3 and curl are present). Run the interpreter
 from the repo with `bin/cob_interp file.cob` (add `--no-cache` while testing, or
 a stale `.strawberry` cache can hide your change).
 
@@ -31,12 +32,14 @@ a stale `.strawberry` cache can hide your change).
 | `crates/cob_interp` | The interpreter binary |
 | `crates/popcorn_comp` | AST -> C transpiler, then spawns a real C compiler (Zig by default) |
 | `crates/farmer` | Package manager: `farmer harvest <pkg>` |
+| `crates/cob_crash` | The crash reporter: a separate program that writes a `.dmp` about a crashed `cob_interp` and uploads it. Zero dependencies (uploads via curl / PowerShell) |
 | `crates/cob-drm`, `crates/cob_sign` | Enterprise license verification / signing |
 | `crates/cob-wasm` | The interpreter for the browser. **Not** in the workspace (own `[workspace]`) |
 | `stdlib-rs/*` | One crate per module: `porch cornmath kernels almanac granary pantry`, and `barn` (**not** in the workspace) |
 | `stdlib/*.cob` | The tiny `extern` wrappers that `shuck <module>` loads |
 | `include/cob.h` | The C ABI for people writing extensions in C. Keep it in sync with `cob-abi` |
-| `tools/tests`, `tools/stress` | Regression tests; stress tests (`barn` needs Xvfb) |
+| `crates/cob_interp/src/crash_hook.rs` | The only crash code inside the interpreter: launches `cob_crash` on a fatal signal / unhandled exception / panic |
+| `tools/tests`, `tools/stress` | Regression tests (`crash.sh` + `crash_server.py` cover the reporter); stress tests (`barn` needs Xvfb) |
 | `docs/` | The website; `docs/play/cob_interp.js` is hand-written glue (committed), the `.wasm` is generated |
 | `keys/drm_pubkeys.txt` | PUBLIC license keys only |
 
@@ -74,6 +77,8 @@ links them in statically (it cannot `dlopen`).
   `COB_STDLIB` overrides.
 - Other environment variables: `COB_LICENSE`, `COB_FARMER_BASE_URL`, and for
   `popcorn_comp` `CobCC`, `CobOS`, `CobArch`.
+- Crash reporting (`docs/CRASH-REPORTING.md`): `COB_CRASH_REPORTS=off|ask|on`
+  (default `ask`), `COB_CRASH_URL`, `COB_CRASH_DIR`, `COB_CRASH_TIMEOUT`.
 - The browser build has 64-bit numbers too (`CobLong` is `i64` on wasm32), and
   stubs any `extern` library it can't link, with one notice per library.
 - Dependencies are pinned for an old toolchain: `zeroize = "=1.7.0"` (newer
@@ -82,6 +87,29 @@ links them in statically (it cannot `dlopen`).
   clang rejects (this broke the Windows arm64 build). Commit all three lockfiles
   (root, `stdlib-rs/barn`, `crates/cob-wasm`) and don't run a blanket
   `cargo update`.
+
+## Crash reporter -- rules for `crash_hook.rs` and `cob_crash`
+
+- The hook must stay tiny: **no dump code, no network code, no allocation in the
+  signal handler** (it runs after a crash, possibly inside the allocator). It
+  formats numbers by hand, uses `fork`/`execv`/`waitpid`, and arms `alarm()` as a
+  watchdog so a stuck reporter can never hang a crashed Cob.
+- It must not change how the process ends: after reporting it chains to the previous
+  handler (Rust's stack-overflow handler, a native library's) and then re-raises the
+  signal with the default action. Exit codes and normal output stay byte-identical;
+  `tools/tests/crash.sh` pins that.
+- `cob_crash` is found **only next to the real executable** (never on `PATH`: a
+  writable `PATH` entry must not become code that runs when Cob crashes). Without
+  it the hook installs nothing (the embeddable package ships without it).
+- A dump holds no program memory on Unix (system info, exception, threads, modules,
+  command line). On Windows dbghelp adds thread stacks, never the heap. The upload
+  is https only (plain http just for localhost, for tests). Keep the consent default
+  at `ask`.
+- `cob_crash` has no dependencies on purpose; uploads spawn curl / PowerShell like
+  `farmer`. Do not add an HTTP library.
+- The Windows half (`SetUnhandledExceptionFilter`, `MiniDumpWriteDump`,
+  `CreateProcessW`) is raw FFI that has only been compiled by CI, never run by the
+  author of this feature: test it on a Windows runner before a release.
 
 ## Enterprise licenses
 

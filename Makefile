@@ -4,7 +4,7 @@
 # A thin wrapper over Cargo that lays the results out the way the rest of
 # the project (tests, docs, release scripts) expects them:
 #
-#   bin/cob_interp, bin/popcorn_comp, bin/farmer
+#   bin/cob_interp, bin/popcorn_comp, bin/farmer, bin/cob_crash
 #   bin/lib/                 the STANDARD LIBRARY: one shared library per
 #                            module plus the tiny .cob wrapper `shuck <m>`
 #                            loads:  porch cornmath kernels almanac granary
@@ -78,10 +78,10 @@ else
     ALL_ENT =
 endif
 
-.PHONY: all build clean test wasm play wasm-test cob_interp popcorn_comp farmer cob_sign stdlib stdlib-barn vendor-clean \
+.PHONY: all build clean test wasm play wasm-test cob_interp popcorn_comp farmer cob_crash cob_sign stdlib stdlib-barn vendor-clean \
         cob_interp_full cob_interp_window cob_interp_db enterprise embed embed_enterprise smartpass
 
-all: cob_interp popcorn_comp farmer stdlib $(ALL_ENT)
+all: cob_interp popcorn_comp farmer cob_crash stdlib $(ALL_ENT)
 ifeq ($(ALL_ENT),)
 	@echo ""
 	@echo "[note] keys/drm_pubkeys.txt not found -- skipped the Enterprise builds (see ENTERPRISE.md)."
@@ -105,6 +105,11 @@ popcorn_comp: build | $(BIN_DIR)
 
 farmer: build | $(BIN_DIR)
 	cp $(REL)/farmer$(EXE_SUF) $(BIN_DIR)/farmer$(EXE_SUF)
+
+# The crash reporter. cob_interp launches it (from its own directory, never from
+# PATH) when it crashes; without it next to the interpreter nothing is hooked.
+cob_crash: build | $(BIN_DIR)
+	cp $(REL)/cob_crash$(EXE_SUF) $(BIN_DIR)/cob_crash$(EXE_SUF)
 
 cob_sign: build | $(BIN_DIR)
 	cp $(REL)/cob_sign$(EXE_SUF) $(BIN_DIR)/cob_sign$(EXE_SUF)
@@ -242,7 +247,7 @@ smartpass:
 	@echo "[ERROR] Compilation frozen. Turn your Chromebook around and go get a physical yellow paper pass."
 	@exit 1
 
-test: cob_interp popcorn_comp stdlib
+test: cob_interp popcorn_comp cob_crash stdlib
 	sh tools/tests/run_tests.sh
 	$(CARGO) test --workspace
 

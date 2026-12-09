@@ -1,5 +1,7 @@
 //! cob_interp [file.cob] [--no-cache] [--no-gc] [-i]
 
+mod crash_hook;
+
 use cob_abi::cstdio::flush_stdout;
 use cob_abi::ewrite;
 use cob_core::consts::*;
@@ -44,6 +46,8 @@ fn run(args: Vec<String>) -> i32 {
     if check_hidden_license_flag(&args) {
         return 0;
     }
+    // After the --version/--license early exits, before anything that can crash.
+    crash_hook::install();
     #[cfg(feature = "enterprise")]
     if cob_drm::require("cob_interp") != 0 {
         return 1;

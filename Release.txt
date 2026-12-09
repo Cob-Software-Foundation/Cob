@@ -1,41 +1,34 @@
-# Cob Language v0.2.0 (beta)
+# Cob Language v1.0.0-rc1 (release candidate)
 
 ## Overview
 
-A bug-fix release for 0.1.0. Programs written for 0.1.0 (or 0.0.10) run
-unchanged, and the `.strawberry` cache format and extension ABI are the same.
+A release candidate for 1.0.0. Please try it and report problems at
+https://github.com/Cob-Software-Foundation/Cob/issues.
 
-**The apt repository works again.** On Debian, Ubuntu and Raspberry Pi OS,
-`sudo apt update` failed with
+**Crash reporting.** Cob can now report its own crashes. A new program,
+`cob_crash`, ships next to `cob` and `farmer`. If `cob` dies from a fatal signal
+(SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT), an unhandled Windows exception or a
+Rust panic, it starts `cob_crash`, which writes a minidump (`.dmp`) and uploads it
+to `https://api.pixel-pulse.dev/v1/crashs`. Then `cob` ends exactly as before:
+same signal, same exit code, same output.
 
-```
-Err:8 https://downloads.pixel-pulse.dev/apt ./ Release
-  404  Not Found
-Error: The repository 'https://downloads.pixel-pulse.dev/apt ./ Release' does not have a Release file.
-```
+- **It asks first.** `COB_CRASH_REPORTS=ask` is the default: on a terminal you are
+  asked before anything is sent; without one the dump is kept and nothing is sent.
+  `COB_CRASH_REPORTS=on` sends without asking, `off` disables it completely.
+- **https only** (plain http works only for localhost, for testing).
+- **No program memory** is included on Linux and macOS (system info, the crash
+  location, thread ids, loaded modules, the command line). On Windows the dump
+  holds thread stacks but never the heap.
+- Reports that could not be sent are kept and retried; `cob_crash --upload-pending`
+  sends them by hand.
+- Without `cob_crash` next to `cob` (for example the embeddable package) nothing is
+  installed and `cob` behaves exactly as before.
 
-because the source line described a "flat" repository (index files next to the
-packages), which is not how the repository is laid out. It now uses the standard
-layout, `dists/` and `pool/`, with an index for amd64, arm64, armhf and i386
-(Raspberry Pi included). The source line ends in `stable main` instead of `./`.
-
-If you added the old line, replace it:
-
-```
-sudo mkdir -p /etc/apt/keyrings
-curl -fsSL https://downloads.pixel-pulse.dev/apt/cob-gpg-public-key.asc | sudo tee /etc/apt/keyrings/csf-cob.asc > /dev/null
-echo "deb [signed-by=/etc/apt/keyrings/csf-cob.asc] https://downloads.pixel-pulse.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/csf-cob.list
-sudo apt update && sudo apt install csf-cob
-```
-
-New installs use the same commands. The key is unchanged.
+Settings: `COB_CRASH_REPORTS`, `COB_CRASH_URL`, `COB_CRASH_DIR`, `COB_CRASH_TIMEOUT`.
+Details and the upload format: `docs/CRASH-REPORTING.md`.
 
 ## Notes
 
-- `tools/apt/build_apt_repo.sh` builds the repository folder (and signs it), and
-  the CI job uses it. The `apt-repo` workflow artifact is the folder to upload to
-  `https://downloads.pixel-pulse.dev/apt/`, keeping `dists/` and `pool/` as they are.
-- `tools/tests/apt_repo.sh` builds a test repository and checks that apt accepts
-  it on amd64 and arm64.
-
----
+- This is a pre-release: the Windows and macOS crash paths have not been exercised
+  on those systems yet; the Linux path is covered by `tools/tests/crash.sh`.
+- The Debian package version is `1.0.0~rc1`, so the final 1.0.0 upgrades it.

@@ -13,3 +13,8 @@ enterprise = ["dep:cob-drm"]
 cob-abi = { path = "../cob-abi" }
 cob-core = { path = "../cob-core" }
 cob-drm = { path = "../cob-drm", optional = true }
+
+# The crash hook (src/crash_hook.rs) installs signal handlers on Unix. Same pin
+# as stdlib-rs/almanac, so Cargo.lock gains no new package.
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.150"

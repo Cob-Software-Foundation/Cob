@@ -139,3 +139,11 @@ version, not a substitute for actually reading `LICENSE.md`:
 
 None of the above is legal advice; if you're not sure whether your use
 case qualifies, ask the Cob Software Foundation before shipping.
+
+## Crash reporting
+
+This package does not include `cob_crash`, so crash reporting is not active and
+`cob` behaves exactly as it always has. If you want crashes of the embedded
+interpreter reported, put `cob_crash` (from the regular release archive) next to
+`cob`; see `docs/CRASH-REPORTING.md` for the settings. Set `COB_CRASH_REPORTS=off`
+to be sure it never runs.

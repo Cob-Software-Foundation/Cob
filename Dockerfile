@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 COPY . /src
 
-RUN make cob_interp popcorn_comp farmer stdlib
+RUN make cob_interp popcorn_comp farmer cob_crash stdlib
 
 # A broken build must fail the image build, not show up when someone runs it.
 # (Skip with --build-arg RUN_TESTS=0 if you are iterating on the Dockerfile.)
@@ -51,7 +51,7 @@ RUN if [ "$RUN_TESTS" = "1" ]; then make test; fi
 
 # the payload the runtime stage copies: the three tools, lib/ and legal/ beside them
 RUN mkdir -p /out/lib /out/legal \
-    && cp bin/cob_interp bin/popcorn_comp bin/farmer /out/ \
+    && cp bin/cob_interp bin/popcorn_comp bin/farmer bin/cob_crash /out/ \
     && cp bin/lib/* /out/lib/ \
     && if [ -d legal ]; then cp -r legal/* /out/legal/; fi
 
@@ -88,7 +88,8 @@ RUN chmod +x /usr/local/bin/cob-entrypoint \
     && ln -s /opt/cob/cob_interp   /usr/local/bin/cob_interp \
     && ln -s /opt/cob/cob_interp   /usr/local/bin/cob \
     && ln -s /opt/cob/popcorn_comp /usr/local/bin/popcorn_comp \
-    && ln -s /opt/cob/farmer       /usr/local/bin/farmer
+    && ln -s /opt/cob/farmer       /usr/local/bin/farmer \
+    && ln -s /opt/cob/cob_crash    /usr/local/bin/cob_crash
 
 # popcorn_comp spawns "zig cc" unless told otherwise (releases bundle Zig; this
 # image does not), so point it at the C compiler installed above.

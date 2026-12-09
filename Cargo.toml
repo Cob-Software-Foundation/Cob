@@ -8,6 +8,7 @@ members = [
     "crates/farmer",
     "crates/cob-drm",
     "crates/cob_sign",
+    "crates/cob_crash",
     "stdlib-rs/porch",
     "stdlib-rs/cornmath",
     "stdlib-rs/kernels",
@@ -23,7 +24,7 @@ members = [
 exclude = ["stdlib-rs/barn"]
 
 [workspace.package]
-version = "0.2.0"
+version = "1.0.0-rc1"
 edition = "2021"
 license-file = "LICENSE.md"
 repository = "https://github.com/Cob-Software-Foundation/Cob"

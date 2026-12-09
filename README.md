@@ -25,6 +25,10 @@ Development, stewardship, and project rights are co-managed by the **Cob Softwar
 * **Built-in Package Ecosystem:** Download, verify, and resolve modules via `farmer`.
 * **Explicit Memory Control:** Optional, manual heap management isolated behind strict compiler safety flags.
 
+## 🛟 Crash reporting
+
+If `cob` ever crashes, the separate `cob_crash` program next to it can write a minidump (`.dmp`) and send it to `https://api.pixel-pulse.dev/v1/crashs` so the bug can be found. **It asks first** (`COB_CRASH_REPORTS=ask` is the default), uploads over https only, and never includes program memory on Linux/macOS. `COB_CRASH_REPORTS=off` disables it entirely. Details, the settings and the upload format: [docs/CRASH-REPORTING.md](docs/CRASH-REPORTING.md).
+
 ## 💻 Language Syntax
 
 The language itself is small: variables, arithmetic, `pop`, `while`, `if`, `recipe`, `shuck`. Everything else lives in the standard library (see below) and is brought in with `shuck`.
@@ -91,7 +95,7 @@ pop(fact(10))
 ### The REPL
 ```
 $ cob_interp
-Cob 0.2.0 REPL -- :help for help, :quit or Ctrl-D to leave
+Cob 1.0.0-rc1 REPL -- :help for help, :quit or Ctrl-D to leave
 cob> 1 + 2
 3
 cob> set x = 10
