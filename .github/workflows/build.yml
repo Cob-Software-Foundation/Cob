@@ -252,6 +252,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
+        . tools/ci/portable.sh
         mkdir -p dist
 
         # EXE_SUF is forced explicitly: the Makefile's $(OS) check only reads
