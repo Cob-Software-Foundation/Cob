@@ -16,7 +16,16 @@ make stdlib-barn     # windows module; needs X11 + OpenGL dev headers (opt-in)
 make play            # browser build -> docs/play/cob_interp.wasm
 make wasm-test       # build the browser module, check it against native under Node
 make TARGET=<triple> # cross-compile (rustup target add <triple> first)
+make SYMBOLS=0       # skip splitting debug symbols out of the binaries
 ```
+
+Release builds carry line tables (`[profile.release] debug`). The Makefile's
+`install_bin` splits them into `bin/symbols/` (`*.debug`, or `*.dSYM` on macOS;
+`bin/symbols-enterprise/` for the enterprise builds) and strips the copy in
+`bin/`, so the shipped binaries stay small. CI zips them as
+`<archive>-symbols.zip`; keep them, they are what turns a crash `.dmp` from
+`cob_crash` into function names and lines. Cross builds need matching
+`OBJCOPY`/`STRIP` (set in `build.yml`).
 
 `make test` must end with `0 failed` and exit 0 (the passed count depends on whether a
 C compiler, python3 and curl are present). Run the interpreter

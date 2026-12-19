@@ -25,6 +25,15 @@
 # target and a matching linker installed).
 #
 # The free build never contains any license code.
+#
+# Debug symbols: the release profile carries line tables, and install_bin
+# (below) splits them out of every binary it installs:
+#   bin/symbols/<name>.debug         Linux, Windows (MinGW): GNU debug files
+#   bin/symbols/<name>.dSYM          macOS
+#   bin/symbols-enterprise/          the same for the *_enterprise builds
+# The binaries in bin/ are stripped (and, on Linux/Windows, carry a
+# .gnu_debuglink to their .debug file), so what ships stays small.
+# `make SYMBOLS=0` skips all of this and installs the binaries as built.
 # =========================================================================
 
 CARGO     ?= cargo
@@ -72,6 +81,46 @@ STDLIB_MODULES = porch cornmath kernels almanac granary pantry bushel furrow
 STDLIB_COB  = $(wildcard stdlib/*.cob)
 SLEEP_CMD  ?= sleep 1
 
+# ---- debug symbols ----------------------------------------------------------
+# install_bin: copy a built file into place and split its debug info out of it.
+#   $(call install_bin,<built file>,<installed file>,<symbols dir>)
+# CI overrides OBJCOPY / STRIP for cross targets (see build.yml). If the tools
+# are missing (e.g. an MSVC-only Windows box) the file is installed as built.
+SYMBOLS   ?= 1
+SYM_DIR   ?= $(BIN_DIR)/symbols
+SYM_DIR_ENT ?= $(BIN_DIR)/symbols-enterprise
+OBJCOPY   ?= objcopy
+STRIP     ?= strip
+DSYMUTIL  ?= dsymutil
+
+ifeq ($(IS_MAC),1)
+    SYM_TOOLS_OK := $(shell command -v $(DSYMUTIL) >/dev/null 2>&1 && command -v $(STRIP) >/dev/null 2>&1 && echo 1)
+else
+    SYM_TOOLS_OK := $(shell command -v $(OBJCOPY) >/dev/null 2>&1 && command -v $(STRIP) >/dev/null 2>&1 && echo 1)
+endif
+
+ifneq ($(SYMBOLS),1)
+    install_bin = cp $(1) $(2)
+else ifneq ($(SYM_TOOLS_OK),1)
+    $(warning debug symbols skipped: need $(if $(IS_MAC),$(DSYMUTIL),$(OBJCOPY)) and $(STRIP) on PATH (or build with SYMBOLS=0))
+    install_bin = cp $(1) $(2)
+else ifeq ($(IS_MAC),1)
+    install_bin = cp $(1) $(2) && mkdir -p $(3) && $(DSYMUTIL) $(2) -o $(3)/$(notdir $(2)).dSYM && $(STRIP) -S $(2)
+else
+    install_bin = cp $(1) $(2) && mkdir -p $(3) && \
+        $(OBJCOPY) --only-keep-debug $(2) $(3)/$(notdir $(2)).debug && \
+        $(STRIP) --strip-debug $(2) && \
+        $(OBJCOPY) --add-gnu-debuglink=$(3)/$(notdir $(2)).debug $(2)
+endif
+
+# The static stdlib archive is linked into programs popcorn_comp builds, so it
+# must not drag debug info into them: strip it (no symbol file is kept).
+ifeq ($(SYMBOLS)$(SYM_TOOLS_OK),11)
+    strip_archive = $(STRIP) $(if $(IS_MAC),-S,--strip-debug) $(1)
+else
+    strip_archive = true
+endif
+
 ifneq ($(wildcard keys/drm_pubkeys.txt),)
     ALL_ENT = enterprise
 else
@@ -98,27 +147,27 @@ build:
 	$(CARGO) build --release $(CARGO_TARGET_FLAG) --workspace
 
 cob_interp: build | $(BIN_DIR)
-	cp $(REL)/cob_interp$(EXE_SUF) $(BIN_DIR)/cob_interp$(EXE_SUF)
+	$(call install_bin,$(REL)/cob_interp$(EXE_SUF),$(BIN_DIR)/cob_interp$(EXE_SUF),$(SYM_DIR))
 
 popcorn_comp: build | $(BIN_DIR)
-	cp $(REL)/popcorn_comp$(EXE_SUF) $(BIN_DIR)/popcorn_comp$(EXE_SUF)
+	$(call install_bin,$(REL)/popcorn_comp$(EXE_SUF),$(BIN_DIR)/popcorn_comp$(EXE_SUF),$(SYM_DIR))
 
 farmer: build | $(BIN_DIR)
-	cp $(REL)/farmer$(EXE_SUF) $(BIN_DIR)/farmer$(EXE_SUF)
+	$(call install_bin,$(REL)/farmer$(EXE_SUF),$(BIN_DIR)/farmer$(EXE_SUF),$(SYM_DIR))
 
 # The crash reporter. cob_interp launches it (from its own directory, never from
 # PATH) when it crashes; without it next to the interpreter nothing is hooked.
 cob_crash: build | $(BIN_DIR)
-	cp $(REL)/cob_crash$(EXE_SUF) $(BIN_DIR)/cob_crash$(EXE_SUF)
+	$(call install_bin,$(REL)/cob_crash$(EXE_SUF),$(BIN_DIR)/cob_crash$(EXE_SUF),$(SYM_DIR))
 
 cob_sign: build | $(BIN_DIR)
-	cp $(REL)/cob_sign$(EXE_SUF) $(BIN_DIR)/cob_sign$(EXE_SUF)
+	$(call install_bin,$(REL)/cob_sign$(EXE_SUF),$(BIN_DIR)/cob_sign$(EXE_SUF),$(SYM_DIR))
 
 # The standard library: shared libraries + their .cob wrappers.
 stdlib: build | $(LIB_DIR)
-	for m in $(STDLIB_MODULES); do cp $(REL)/$(SO_PREFIX)$$m$(SO_EXT) $(LIB_DIR)/; done
+	for m in $(STDLIB_MODULES); do $(call install_bin,$(REL)/$(SO_PREFIX)$$m$(SO_EXT),$(LIB_DIR)/$(SO_PREFIX)$$m$(SO_EXT),$(SYM_DIR)) || exit 1; done
 	# the same modules as one static archive, for `popcorn_comp --static-stdlib`
-	cp $(REL)/libcob_stdlib.a $(LIB_DIR)/ 2>/dev/null || cp $(REL)/cob_stdlib.lib $(LIB_DIR)/ 2>/dev/null || true
+	cp $(REL)/libcob_stdlib.a $(LIB_DIR)/ 2>/dev/null && $(call strip_archive,$(LIB_DIR)/libcob_stdlib.a) || cp $(REL)/cob_stdlib.lib $(LIB_DIR)/ 2>/dev/null || true
 	cp $(STDLIB_COB) $(LIB_DIR)/
 
 # barn (raylib + raygui windows) is opt-in: it needs X11 + OpenGL dev headers
@@ -128,7 +177,7 @@ stdlib: build | $(LIB_DIR)
 # a one-file C shim.
 stdlib-barn: | $(LIB_DIR)
 	cd stdlib-rs/barn && $(CARGO) build --release $(CARGO_TARGET_FLAG)
-	cp stdlib-rs/barn/target/$(if $(TARGET),$(TARGET)/,)release/$(SO_PREFIX)barn$(SO_EXT) $(LIB_DIR)/
+	$(call install_bin,stdlib-rs/barn/target/$(if $(TARGET),$(TARGET)/,)release/$(SO_PREFIX)barn$(SO_EXT),$(LIB_DIR)/$(SO_PREFIX)barn$(SO_EXT),$(SYM_DIR))
 
 vendor-clean:
 	$(MAKE) -C vendor/raylib/src PLATFORM=PLATFORM_DESKTOP clean 2>/dev/null || true
@@ -182,8 +231,8 @@ enterprise: | $(BIN_DIR) $(LIB_DIR)
 	@test -f keys/drm_pubkeys.txt || { echo "enterprise needs keys/drm_pubkeys.txt (your PUBLIC key) -- see ENTERPRISE.md"; exit 1; }
 	$(CARGO) build --release $(CARGO_TARGET_FLAG) --target-dir target/enterprise \
 		-p cob_interp -p popcorn_comp --features cob_interp/enterprise,popcorn_comp/enterprise
-	cp target/enterprise/$(if $(TARGET),$(TARGET)/,)release/cob_interp$(EXE_SUF) $(BIN_DIR)/cob_interp_enterprise$(EXE_SUF)
-	cp target/enterprise/$(if $(TARGET),$(TARGET)/,)release/popcorn_comp$(EXE_SUF) $(BIN_DIR)/popcorn_comp_enterprise$(EXE_SUF)
+	$(call install_bin,target/enterprise/$(if $(TARGET),$(TARGET)/,)release/cob_interp$(EXE_SUF),$(BIN_DIR)/cob_interp_enterprise$(EXE_SUF),$(SYM_DIR_ENT))
+	$(call install_bin,target/enterprise/$(if $(TARGET),$(TARGET)/,)release/popcorn_comp$(EXE_SUF),$(BIN_DIR)/popcorn_comp_enterprise$(EXE_SUF),$(SYM_DIR_ENT))
 	cp $(BIN_DIR)/cob_interp_enterprise$(EXE_SUF) $(BIN_DIR)/cob_interp_full_enterprise$(EXE_SUF)
 	@echo ""
 	@echo "Enterprise build done: $(BIN_DIR)/cob_interp_enterprise$(EXE_SUF), $(BIN_DIR)/popcorn_comp_enterprise$(EXE_SUF)"

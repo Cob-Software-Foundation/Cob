@@ -287,6 +287,21 @@ jobs:
             export AR_aarch64_pc_windows_gnullvm=llvm-ar ;;
         esac
 
+        # Debug symbols: the Makefile's install_bin splits them out of every binary
+        # (bin/symbols/*.debug, or *.dSYM on macOS) and strips the shipped copy. It
+        # needs the binutils that match the target, so name them for cross builds.
+        pick() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; return; }; done; echo "$1"; }
+        case "$RT" in
+          armv7-unknown-linux-gnueabihf)
+            export OBJCOPY=arm-linux-gnueabihf-objcopy STRIP=arm-linux-gnueabihf-strip ;;
+          x86_64-pc-windows-gnu)
+            export OBJCOPY="$(pick x86_64-w64-mingw32-objcopy objcopy)" STRIP="$(pick x86_64-w64-mingw32-strip strip)" ;;
+          i686-pc-windows-gnu)
+            export OBJCOPY="$(pick i686-w64-mingw32-objcopy objcopy)" STRIP="$(pick i686-w64-mingw32-strip strip)" ;;
+          aarch64-pc-windows-gnullvm)
+            export OBJCOPY="$(pick llvm-objcopy aarch64-w64-mingw32-objcopy)" STRIP="$(pick llvm-strip aarch64-w64-mingw32-strip)" ;;
+        esac
+
         # the free tools + the standard library (porch cornmath kernels almanac
         # granary pantry) in bin/ and bin/lib/
         make cob_interp farmer popcorn_comp cob_crash stdlib ${TARGETARG[@]+"${TARGETARG[@]}"}
@@ -316,7 +331,27 @@ jobs:
           fi
         fi
 
-        ls -la dist/ bin/lib/
+        # Debug symbols stay OUT of the release zip: one separate archive per build.
+        # Fail loudly if the Makefile could not split them (missing objcopy/dsymutil).
+        [ -n "$(ls bin/symbols 2>/dev/null)" ] || { echo "::error::no debug symbols were produced (bin/symbols is empty)"; exit 1; }
+        pack_symbols() {  # pack_symbols <symbols dir> <archive name>
+          local d="$1" name="$2"
+          rm -rf "symstage/$name"; mkdir -p "symstage/$name"
+          cp -r "$d"/. "symstage/$name/"
+          {
+            echo "Debug symbols for ${name%-symbols} (commit ${GITHUB_SHA})"
+            echo "File names are the build outputs: cob_interp.* belongs to cob${EXE_SUF} in the release zip,"
+            echo "the others keep their names (popcorn_comp, farmer, cob_crash, lib*/porch/... modules)."
+            echo "Linux/Windows: <name>.debug (GNU debug files, matched by .gnu_debuglink); macOS: <name>.dSYM."
+          } > "symstage/$name/SYMBOLS-README.txt"
+          (cd symstage && mkzip "../dist/$name.zip" "$name")
+        }
+        pack_symbols bin/symbols "${{ matrix.archive_name }}-symbols"
+        if [ -d bin/symbols-enterprise ]; then
+          pack_symbols bin/symbols-enterprise "cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}-symbols"
+        fi
+
+        ls -la dist/ bin/lib/ bin/symbols/
 
     # Download and bundle the official, host-runnable Zig release for
     # THIS target platform so popcorn_comp works standalone after the
@@ -422,6 +457,10 @@ jobs:
         sha256 "${{ matrix.archive_name }}.zip" > "${{ matrix.archive_name }}.zip.sha256"
         sha256 "${{ matrix.archive_name }}.zip" > "${{ matrix.archive_name }}.zip.hashfrag"
 
+        # Debug-symbol archive of the free build.
+        sha256 "${{ matrix.archive_name }}-symbols.zip" > "${{ matrix.archive_name }}-symbols.zip.sha256"
+        sha256 "${{ matrix.archive_name }}-symbols.zip" > "${{ matrix.archive_name }}-symbols.zip.hashfrag"
+
         # Embeddable package, named by `make embed` as
         # cob-<VERSION>-embed-<goos>-<goarch>.zip.
         for f in cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip; do
@@ -450,6 +489,28 @@ jobs:
           dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip
           dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip.sha256
           dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
+
+    # Debug symbols of the free build. Named artifact-symbols-* so the release job
+    # publishes them, while the deb job (artifact-cob-linux-*) never sees them.
+    - name: Upload debug symbols
+      uses: actions/upload-artifact@v4
+      with:
+        name: artifact-symbols-${{ matrix.archive_name }}
+        if-no-files-found: error
+        path: |
+          dist/${{ matrix.archive_name }}-symbols.zip
+          dist/${{ matrix.archive_name }}-symbols.zip.sha256
+          dist/${{ matrix.archive_name }}-symbols.zip.hashfrag
+
+    # Enterprise symbols are NOT named artifact-*: the release job must not publish
+    # them (they name the license-check code). Download them from the run instead.
+    - name: Upload Enterprise debug symbols
+      if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: symbols-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}
+        if-no-files-found: error
+        path: dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}-symbols.zip
 
     # Enterprise files get their OWN artifact. Its name does not match the
     # deb job's `artifact-cob-linux-*` pattern, and the apt-repo job only

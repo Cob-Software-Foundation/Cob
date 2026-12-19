@@ -71,6 +71,15 @@ note      first line of a panic message (<= 300 chars), otherwise empty
 Any 2xx answer means "stored"; anything else is retried later. There is no
 authentication header; if the API needs one it must be added to `cob_crash`.
 
+## Symbols
+
+A dump holds addresses, not names. Each release has a `cob-<platform>-symbols.zip`
+(Linux and Windows: `<name>.debug`, macOS: `<name>.dSYM`) with the debug symbols
+split out of the shipped programs; use the archive of the same release and platform
+to turn a dump's addresses into function names and source lines. `cob_interp.*`
+belongs to `cob`. The programs in the normal zips are stripped and link to their
+`.debug` file, so a debugger finds it if it sits next to them.
+
 ## Manual use
 
 ```sh

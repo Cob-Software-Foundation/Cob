@@ -33,3 +33,8 @@ repository = "https://github.com/Cob-Software-Foundation/Cob"
 opt-level = 2
 lto = "thin"
 codegen-units = 4
+# Debug symbols (function names + file:line, enough to symbolicate a crash
+# dump). They are NOT shipped inside the binaries: the Makefile's install_bin
+# step splits them into bin/symbols/ and strips the copy in bin/. Use "full"
+# instead if you want local variables in a debugger too.
+debug = "line-tables-only"

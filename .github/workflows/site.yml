@@ -1,0 +1,44 @@
+name: Build site
+
+# Builds the Next.js site (website/) into plain static files and keeps them as a
+# workflow artifact, `cob-site`. The site is self-hosted: download the artifact,
+# unzip it, and copy the files into the folder your web server serves.
+# (Pages like /download come out as download.html, so the server should try
+# $uri.html, e.g. nginx `try_files $uri $uri.html $uri/ =404;`, and serve 404.html.)
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "website/**"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "website/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the site
+        working-directory: website
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Keep the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: cob-site
+          path: website/out
+          if-no-files-found: error

@@ -27,8 +27,17 @@ same signal, same exit code, same output.
 Settings: `COB_CRASH_REPORTS`, `COB_CRASH_URL`, `COB_CRASH_DIR`, `COB_CRASH_TIMEOUT`.
 Details and the upload format: `docs/CRASH-REPORTING.md`.
 
+**Debug symbols.** Every release build now has its debug symbols split out into a
+separate archive, `cob-<platform>-symbols.zip`, next to the normal download. The
+programs in the normal zips are stripped, so they stay small. The symbols are what
+turn a crash dump from `cob_crash` into function names and source lines; you do not
+need them to run Cob. Linux and Windows archives hold `<name>.debug` files, macOS
+archives hold `<name>.dSYM`; `cob_interp.*` belongs to the `cob` program.
+
 ## Notes
 
 - This is a pre-release: the Windows and macOS crash paths have not been exercised
   on those systems yet; the Linux path is covered by `tools/tests/crash.sh`.
+- The debug-symbol archives are new in this release candidate and have only been
+  built on Linux so far, like the crash reporter.
 - The Debian package version is `1.0.0~rc1`, so the final 1.0.0 upgrades it.

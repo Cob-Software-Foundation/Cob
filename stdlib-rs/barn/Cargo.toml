@@ -23,4 +23,6 @@ cc = "=1.2.30"
 [profile.release]
 opt-level = 2
 lto = "thin"
-strip = true
+# Debug symbols are split out into bin/symbols/ by the Makefile (install_bin),
+# which also strips the shipped copy, so no `strip = true` here.
+debug = "line-tables-only"
