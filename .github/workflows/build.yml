@@ -361,6 +361,8 @@ jobs:
     - name: Download and bundle Zig for popcorn_comp
       shell: bash
       run: |
+        EXE_SUF=""
+        if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
 
@@ -399,6 +401,8 @@ jobs:
     - name: Package binary and licenses into zip
       shell: bash
       run: |
+        EXE_SUF=""
+        if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
 
@@ -436,6 +440,8 @@ jobs:
       if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
       shell: bash
       run: |
+        EXE_SUF=""
+        if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
 
