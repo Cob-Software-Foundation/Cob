@@ -148,20 +148,35 @@ jobs:
             full_build: false
 
           # ---------------- macOS ----------------
-          # Both arm64 and x86_64 (amd64) Darwin builds run on a single
-          # macos-26 (arm64) runner, building native arm64 and cross-compiling
-          # x86_64-apple-darwin with the macOS SDK and clang.
+          # Both arm64 and x86_64 (amd64) Darwin builds run on macos-26 (arm64),
+          # cross-compiling x86_64-apple-darwin with the macOS SDK and clang.
           - goos: darwin
-            goarch: dual
+            goarch: arm64
             runner: macos-26
-            toolchain: universal-cross
+            toolchain: clang-arch
             cc: clang
+            cflags: "-arch arm64"
             output_name: cob
             farmer_output_name: farmer
             popcorn_output_name: popcorn_comp
-            archive_name: cob-darwin
+            archive_name: cob-darwin-arm64
             rust_target: ""
-            zig_target: ""
+            zig_target: aarch64-macos
+            zig_ext: tarxz
+            full_build: true
+
+          - goos: darwin
+            goarch: amd64
+            runner: macos-26
+            toolchain: cross-arch
+            cc: clang
+            cflags: "-arch x86_64"
+            output_name: cob
+            farmer_output_name: farmer
+            popcorn_output_name: popcorn_comp
+            archive_name: cob-darwin-amd64
+            rust_target: "x86_64-apple-darwin"
+            zig_target: x86_64-macos
             zig_ext: tarxz
             full_build: true
 
@@ -229,29 +244,99 @@ jobs:
     # (rust_target in the matrix) need their standard library added; an empty
     # rust_target means "build for the runner's own platform".
     - name: Add the Rust target
-      if: matrix.rust_target != '' || matrix.goos == 'darwin'
+      if: matrix.rust_target != ''
       shell: bash
-      run: |
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          rustup target add x86_64-apple-darwin
-        else
-          rustup target add "${{ matrix.rust_target }}"
-        fi
+      run: rustup target add "${{ matrix.rust_target }}"
 
     - name: Compile cob, farmer, popcorn_comp, and cob_crash (via Makefile)
       shell: bash
       run: |
+        EXE_SUF=""
+        if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
         mkdir -p dist
 
-        # EXE_SUF is forced explicitly: the Makefile's $(OS) check only reads
-        # Windows_NT on a native Windows host, and TARGET builds name it themselves.
-        EXE_SUF=""
-        if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
+        # Set a consistent minimum deployment target so macOS binaries aren't
+        # artificially restricted to the newest host macOS release.
+        if [ "${{ matrix.goos }}" = "darwin" ]; then export MACOSX_DEPLOYMENT_TARGET=11.0; fi
 
+        # Cross builds name the Rust target; native ones leave TARGET unset.
+        RT="${{ matrix.rust_target }}"
+        TARGETARG=()
+        [ -n "$RT" ] && TARGETARG=(TARGET="$RT")
+
+        BARN_MAKE_ARGS=()
+        # Linkers and C compilers for the targets that need a cross toolchain.
+        # (Cargo reads CARGO_TARGET_<TRIPLE>_LINKER; the `cc` crate -- which
+        # compiles SQLite for pantry -- reads CC_<triple> and CFLAGS_<triple>.)
+        case "$RT" in
+          x86_64-apple-darwin)
+            export CC_x86_64_apple_darwin="clang"
+            export CFLAGS_x86_64_apple_darwin="-arch x86_64"
+            BARN_MAKE_ARGS=(CFLAGS="-arch x86_64") ;;
+          armv7-unknown-linux-gnueabihf)
+            export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+            export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc ;;
+          x86_64-pc-windows-gnu)
+            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+            export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc ;;
+          i686-pc-windows-gnu)
+            export CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER=i686-w64-mingw32-gcc
+            export CC_i686_pc_windows_gnu=i686-w64-mingw32-gcc ;;
+          aarch64-pc-windows-gnullvm)
+            export CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER=aarch64-w64-mingw32-clang
+            export CC_aarch64_pc_windows_gnullvm=aarch64-w64-mingw32-clang
+            export AR_aarch64_pc_windows_gnullvm=llvm-ar ;;
+        esac
+
+        # Debug symbols: the Makefile's install_bin splits them out of every binary
+        # (bin/symbols/*.debug, or *.dSYM on macOS) and strips the shipped copy. It
+        # needs the binutils that match the target, so name them for cross builds.
         pick() { for t in "$@"; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; return; }; done; echo "$1"; }
+        case "$RT" in
+          armv7-unknown-linux-gnueabihf)
+            export OBJCOPY=arm-linux-gnueabihf-objcopy STRIP=arm-linux-gnueabihf-strip ;;
+          x86_64-pc-windows-gnu)
+            export OBJCOPY="$(pick x86_64-w64-mingw32-objcopy objcopy)" STRIP="$(pick x86_64-w64-mingw32-strip strip)" ;;
+          i686-pc-windows-gnu)
+            export OBJCOPY="$(pick i686-w64-mingw32-objcopy objcopy)" STRIP="$(pick i686-w64-mingw32-strip strip)" ;;
+          aarch64-pc-windows-gnullvm)
+            export OBJCOPY="$(pick llvm-objcopy aarch64-w64-mingw32-objcopy)" STRIP="$(pick llvm-strip aarch64-w64-mingw32-strip)" ;;
+        esac
 
+        # the free tools + the standard library (porch cornmath kernels almanac
+        # granary pantry) in bin/ and bin/lib/
+        make cob_interp farmer popcorn_comp cob_crash stdlib ${TARGETARG[@]+"${TARGETARG[@]}"}
+
+        if [ "${{ matrix.full_build }}" = "true" ]; then
+          # barn (raylib windows) needs a display stack, so only the full builds have it
+          make stdlib-barn ${TARGETARG[@]+"${TARGETARG[@]}"} ${BARN_MAKE_ARGS[@]+"${BARN_MAKE_ARGS[@]}"}
+          make embed ${TARGETARG[@]+"${TARGETARG[@]}"} EMBED_SUF="-${{ matrix.goos }}-${{ matrix.goarch }}"
+          cp bin/cob-*-embed-*.zip "dist/"
+        fi
+
+        cp "bin/cob_interp${EXE_SUF}" "dist/${{ matrix.output_name }}"
+        cp "bin/farmer${EXE_SUF}"       "dist/${{ matrix.farmer_output_name }}"
+        cp "bin/popcorn_comp${EXE_SUF}" "dist/${{ matrix.popcorn_output_name }}"
+        # the crash reporter: cob launches it (from its own folder) when it crashes
+        cp "bin/cob_crash${EXE_SUF}"    "dist/cob_crash${EXE_SUF}"
+
+        # license-gated builds, only once the maintainer has committed the PUBLIC key
+        if [ -f keys/drm_pubkeys.txt ]; then
+          mkdir -p dist/enterprise
+          make enterprise ${TARGETARG[@]+"${TARGETARG[@]}"}
+          cp "bin/cob_interp_enterprise${EXE_SUF}"   "dist/enterprise/${{ matrix.output_name }}"
+          cp "bin/popcorn_comp_enterprise${EXE_SUF}" "dist/enterprise/${{ matrix.popcorn_output_name }}"
+          if [ "${{ matrix.full_build }}" = "true" ]; then
+            make embed ${TARGETARG[@]+"${TARGETARG[@]}"} ENT_SUF=_enterprise EMBED_SUF="_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}"
+            cp bin/cob-*-embed_enterprise-*.zip "dist/"
+          fi
+        fi
+
+        # Debug symbols stay OUT of the release zip: one separate archive per build.
+        # Fail loudly if the Makefile could not split them (missing objcopy/dsymutil).
+        [ -n "$(ls bin/symbols 2>/dev/null)" ] || { echo "::error::no debug symbols were produced (bin/symbols is empty)"; exit 1; }
         pack_symbols() {  # pack_symbols <symbols dir> <archive name>
           local d="$1" name="$2"
           rm -rf "symstage/$name"; mkdir -p "symstage/$name"
@@ -264,100 +349,18 @@ jobs:
           } > "symstage/$name/SYMBOLS-README.txt"
           (cd symstage && mkzip "../dist/$name.zip" "$name")
         }
-
-        build_one_arch() {
-          local ARCH_LABEL="$1" RT="$2" CFLAGS_EXTRA="$3"
-
-          # Clean prior build outputs so artifacts from another slice cannot leak.
-          rm -rf bin bin/symbols bin/symbols-enterprise symstage
-          make -C vendor/raylib/src clean 2>/dev/null || true
-
-          local TARGETARG=()
-          [ -n "$RT" ] && TARGETARG=(TARGET="$RT")
-
-          local BARN_MAKE_ARGS=()
-          unset CC_x86_64_apple_darwin CFLAGS_x86_64_apple_darwin || true
-          unset CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER CC_armv7_unknown_linux_gnueabihf || true
-          unset CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER CC_x86_64_pc_windows_gnu || true
-          unset CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER CC_i686_pc_windows_gnu || true
-          unset CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER CC_aarch64_pc_windows_gnullvm AR_aarch64_pc_windows_gnullvm || true
-
-          case "$RT" in
-            x86_64-apple-darwin)
-              export CC_x86_64_apple_darwin="clang"
-              export CFLAGS_x86_64_apple_darwin="-arch x86_64"
-              BARN_MAKE_ARGS=(CFLAGS="-arch x86_64") ;;
-            armv7-unknown-linux-gnueabihf)
-              export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
-              export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc ;;
-            x86_64-pc-windows-gnu)
-              export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-              export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc ;;
-            i686-pc-windows-gnu)
-              export CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER=i686-w64-mingw32-gcc
-              export CC_i686_pc_windows_gnu=i686-w64-mingw32-gcc ;;
-            aarch64-pc-windows-gnullvm)
-              export CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER=aarch64-w64-mingw32-clang
-              export CC_aarch64_pc_windows_gnullvm=aarch64-w64-mingw32-clang
-              export AR_aarch64_pc_windows_gnullvm=llvm-ar ;;
-          esac
-
-          [ -n "$CFLAGS_EXTRA" ] && export CFLAGS="$CFLAGS_EXTRA"
-
-          case "$RT" in
-            armv7-unknown-linux-gnueabihf)
-              export OBJCOPY=arm-linux-gnueabihf-objcopy STRIP=arm-linux-gnueabihf-strip ;;
-            x86_64-pc-windows-gnu)
-              export OBJCOPY="$(pick x86_64-w64-mingw32-objcopy objcopy)" STRIP="$(pick x86_64-w64-mingw32-strip strip)" ;;
-            i686-pc-windows-gnu)
-              export OBJCOPY="$(pick i686-w64-mingw32-objcopy objcopy)" STRIP="$(pick i686-w64-mingw32-strip strip)" ;;
-            aarch64-pc-windows-gnullvm)
-              export OBJCOPY="$(pick llvm-objcopy aarch64-w64-mingw32-objcopy)" STRIP="$(pick llvm-strip aarch64-w64-mingw32-strip)" ;;
-          esac
-
-          make cob_interp farmer popcorn_comp cob_crash stdlib ${TARGETARG[@]+"${TARGETARG[@]}"}
-
-          if [ "${{ matrix.full_build }}" = "true" ]; then
-            make stdlib-barn ${TARGETARG[@]+"${TARGETARG[@]}"} ${BARN_MAKE_ARGS[@]+"${BARN_MAKE_ARGS[@]}"}
-            make embed ${TARGETARG[@]+"${TARGETARG[@]}"} EMBED_SUF="-${{ matrix.goos }}-${ARCH_LABEL}"
-            cp bin/cob-*-embed-*.zip "dist/"
-          fi
-
-          mkdir -p "dist/stage-${ARCH_LABEL}"
-          cp "bin/cob_interp${EXE_SUF}" "dist/stage-${ARCH_LABEL}/${{ matrix.output_name }}"
-          cp "bin/farmer${EXE_SUF}"       "dist/stage-${ARCH_LABEL}/${{ matrix.farmer_output_name }}"
-          cp "bin/popcorn_comp${EXE_SUF}" "dist/stage-${ARCH_LABEL}/${{ matrix.popcorn_output_name }}"
-          cp "bin/cob_crash${EXE_SUF}"    "dist/stage-${ARCH_LABEL}/cob_crash${EXE_SUF}"
-          cp -r bin/lib "dist/stage-${ARCH_LABEL}/lib"
-
-          if [ -f keys/drm_pubkeys.txt ]; then
-            mkdir -p "dist/enterprise-${ARCH_LABEL}"
-            make enterprise ${TARGETARG[@]+"${TARGETARG[@]}"}
-            cp "bin/cob_interp_enterprise${EXE_SUF}"   "dist/enterprise-${ARCH_LABEL}/${{ matrix.output_name }}"
-            cp "bin/popcorn_comp_enterprise${EXE_SUF}" "dist/enterprise-${ARCH_LABEL}/${{ matrix.popcorn_output_name }}"
-            if [ "${{ matrix.full_build }}" = "true" ]; then
-              make embed ${TARGETARG[@]+"${TARGETARG[@]}"} ENT_SUF=_enterprise EMBED_SUF="_enterprise-${{ matrix.goos }}-${ARCH_LABEL}"
-              cp bin/cob-*-embed_enterprise-*.zip "dist/"
-            fi
-          fi
-
-          [ -n "$(ls bin/symbols 2>/dev/null)" ] || { echo "::error::no debug symbols were produced (bin/symbols is empty)"; exit 1; }
-          pack_symbols bin/symbols "cob-${{ matrix.goos }}-${ARCH_LABEL}-symbols"
-          if [ -d bin/symbols-enterprise ]; then
-            pack_symbols bin/symbols-enterprise "cob-enterprise-${{ matrix.goos }}-${ARCH_LABEL}-symbols"
-          fi
-        }
-
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          export MACOSX_DEPLOYMENT_TARGET=11.0
-          build_one_arch "arm64" "" "-arch arm64"
-          build_one_arch "amd64" "x86_64-apple-darwin" "-arch x86_64"
-        else
-          build_one_arch "${{ matrix.goarch }}" "${{ matrix.rust_target }}" "${{ matrix.cflags }}"
+        pack_symbols bin/symbols "${{ matrix.archive_name }}-symbols"
+        if [ -d bin/symbols-enterprise ]; then
+          pack_symbols bin/symbols-enterprise "cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}-symbols"
         fi
 
-        ls -la dist/
+        ls -la dist/ bin/lib/ bin/symbols/
 
+    # Download and bundle the official, host-runnable Zig release for
+    # THIS target platform so popcorn_comp works standalone after the
+    # user unzips the release (see find_bundled_zig_cc() in
+    # crates/popcorn_comp/src/main.rs). If this 404s, Zig's download naming changed
+    # upstream and needs rechecking.
     - name: Download and bundle Zig for popcorn_comp
       shell: bash
       run: |
@@ -365,38 +368,26 @@ jobs:
         if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
-
-        bundle_zig() {
-          local ARCH_LABEL="$1" ZIG_T="$2"
-          local ZIG_BASENAME="zig-${ZIG_T}-${ZIG_VERSION}"
-          local ZIG_FILE
-          if [ "${{ matrix.zig_ext }}" = "zip" ]; then
-            ZIG_FILE="${ZIG_BASENAME}.zip"
-          else
-            ZIG_FILE="${ZIG_BASENAME}.tar.xz"
-          fi
-          local ZIG_URL="https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FILE}"
-          echo "Fetching $ZIG_URL"
-          curl -fsSL -o "$ZIG_FILE" "$ZIG_URL"
-
-          mkdir -p "zig_extracted_${ARCH_LABEL}"
-          if [ "${{ matrix.zig_ext }}" = "zip" ]; then
-            unzip_to "$ZIG_FILE" "zig_extracted_${ARCH_LABEL}"
-          else
-            tar xf "$ZIG_FILE" -C "zig_extracted_${ARCH_LABEL}"
-          fi
-
-          mkdir -p "staging/cob-${{ matrix.goos }}-${ARCH_LABEL}/zig"
-          mv "zig_extracted_${ARCH_LABEL}/${ZIG_BASENAME}"/* "staging/cob-${{ matrix.goos }}-${ARCH_LABEL}/zig/"
-          rm -rf "$ZIG_FILE" "zig_extracted_${ARCH_LABEL}"
-        }
-
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          bundle_zig "arm64" "aarch64-macos"
-          bundle_zig "amd64" "x86_64-macos"
+        ZIG_BASENAME="zig-${{ matrix.zig_target }}-${ZIG_VERSION}"
+        if [ "${{ matrix.zig_ext }}" = "zip" ]; then
+          ZIG_FILE="${ZIG_BASENAME}.zip"
         else
-          bundle_zig "${{ matrix.goarch }}" "${{ matrix.zig_target }}"
+          ZIG_FILE="${ZIG_BASENAME}.tar.xz"
         fi
+        ZIG_URL="https://ziglang.org/download/${ZIG_VERSION}/${ZIG_FILE}"
+        echo "Fetching $ZIG_URL"
+        curl -fsSL -o "$ZIG_FILE" "$ZIG_URL"
+
+        mkdir -p zig_extracted
+        if [ "${{ matrix.zig_ext }}" = "zip" ]; then
+          unzip_to "$ZIG_FILE" zig_extracted
+        else
+          tar xf "$ZIG_FILE" -C zig_extracted
+        fi
+
+        mkdir -p "staging/${{ matrix.archive_name }}/zig"
+        mv "zig_extracted/${ZIG_BASENAME}"/* "staging/${{ matrix.archive_name }}/zig/"
+        rm -rf "$ZIG_FILE" zig_extracted
 
     - name: Package binary and licenses into zip
       shell: bash
@@ -405,37 +396,36 @@ jobs:
         if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
+        mkdir -p staging/${{ matrix.archive_name }}
+        cp dist/${{ matrix.output_name }} staging/${{ matrix.archive_name }}/
+        cp dist/${{ matrix.farmer_output_name }} staging/${{ matrix.archive_name }}/
+        cp dist/${{ matrix.popcorn_output_name }} staging/${{ matrix.archive_name }}/
+        cp dist/cob_crash* staging/${{ matrix.archive_name }}/
 
-        package_arch() {
-          local ARCH_LABEL="$1"
-          local ARCHIVE="cob-${{ matrix.goos }}-${ARCH_LABEL}"
-          mkdir -p "staging/${ARCHIVE}"
-          cp "dist/stage-${ARCH_LABEL}/${{ matrix.output_name }}" "staging/${ARCHIVE}/"
-          cp "dist/stage-${ARCH_LABEL}/${{ matrix.farmer_output_name }}" "staging/${ARCHIVE}/"
-          cp "dist/stage-${ARCH_LABEL}/${{ matrix.popcorn_output_name }}" "staging/${ARCHIVE}/"
-          cp "dist/stage-${ARCH_LABEL}/cob_crash${EXE_SUF}" "staging/${ARCHIVE}/"
-          cp -r "dist/stage-${ARCH_LABEL}/lib" "staging/${ARCHIVE}/lib"
+        # The standard library (shuck porch, cornmath, ...): one shared library
+        # per module plus its .cob wrapper, found in lib/ next to the binary.
+        cp -r bin/lib staging/${{ matrix.archive_name }}/lib
 
-          if [ -d "legal" ]; then
-            mkdir -p "staging/${ARCHIVE}/legal"
-            cp -r legal/* "staging/${ARCHIVE}/legal/"
-          fi
-
-          mkdir -p "staging/${ARCHIVE}/docs"
-          curl -fsSL -o "staging/${ARCHIVE}/docs/index.html" "https://github.com/Cob-Software-Foundation/Cob-Docs/raw/refs/heads/main/index.html"
-
-          find . -maxdepth 1 -iname "license*" -exec cp {} "staging/${ARCHIVE}/" \;
-
-          (cd staging && mkzip "../dist/${ARCHIVE}.zip" "${ARCHIVE}")
-        }
-
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          package_arch "arm64"
-          package_arch "amd64"
-        else
-          package_arch "${{ matrix.goarch }}"
+        # Copy legal folder contents into a legal directory if it exists
+        if [ -d "legal" ]; then
+          mkdir -p staging/${{ matrix.archive_name }}/legal
+          cp -r legal/* staging/${{ matrix.archive_name }}/legal/
         fi
 
+        # Download docs index.html into a docs folder next to cob.exe
+        mkdir -p staging/${{ matrix.archive_name }}/docs
+        curl -fsSL -o "staging/${{ matrix.archive_name }}/docs/index.html" "https://github.com/Cob-Software-Foundation/Cob-Docs/raw/refs/heads/main/index.html"
+
+        # Copy main repository license(s)
+        find . -maxdepth 1 -iname "license*" -exec cp {} staging/${{ matrix.archive_name }}/ \;
+
+        cd staging
+        mkzip "../dist/${{ matrix.archive_name }}.zip" "${{ matrix.archive_name }}"
+        cd ..
+
+    # Enterprise zip: same layout as the free zip (bundled Zig, legal files,
+    # farmer) but with the license-gated cob + popcorn_comp. Needs a cob.lic
+    # to run. Built only when keys/drm_pubkeys.txt (the PUBLIC key) is committed.
     - name: Package Enterprise zip
       if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
       shell: bash
@@ -444,44 +434,30 @@ jobs:
         if [ "${{ matrix.goos }}" = "windows" ]; then EXE_SUF=".exe"; fi
         . tools/ci/portable.sh
         set -euo pipefail
-
-        package_enterprise_arch() {
-          local ARCH_LABEL="$1"
-          local BASE_ARCHIVE="cob-${{ matrix.goos }}-${ARCH_LABEL}"
-          local ENT="cob-enterprise-${{ matrix.goos }}-${ARCH_LABEL}"
-          mkdir -p "staging/$ENT"
-          cp -r "staging/${BASE_ARCHIVE}"/. "staging/$ENT/"
-          cp "dist/enterprise-${ARCH_LABEL}/${{ matrix.output_name }}"         "staging/$ENT/${{ matrix.output_name }}"
-          cp "dist/enterprise-${ARCH_LABEL}/${{ matrix.popcorn_output_name }}" "staging/$ENT/${{ matrix.popcorn_output_name }}"
-          {
-            echo "Cob Enterprise build"
-            echo "===================="
-            echo "cob and popcorn_comp in this archive need a valid cob.lic."
-            echo "Put it next to the program, or set the COB_LICENSE environment variable."
-            echo "No license? Use the free build: https://cob.pixel-pulse.dev/download.html"
-          } > "staging/$ENT/ENTERPRISE-README.txt"
-          (cd staging && mkzip "../dist/$ENT.zip" "$ENT")
-        }
-
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          package_enterprise_arch "arm64"
-          package_enterprise_arch "amd64"
-        else
-          package_enterprise_arch "${{ matrix.goarch }}"
-        fi
+        ENT="cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}"
+        mkdir -p "staging/$ENT"
+        cp -r "staging/${{ matrix.archive_name }}"/. "staging/$ENT/"
+        cp "dist/enterprise/${{ matrix.output_name }}"         "staging/$ENT/${{ matrix.output_name }}"
+        cp "dist/enterprise/${{ matrix.popcorn_output_name }}" "staging/$ENT/${{ matrix.popcorn_output_name }}"
+        {
+          echo "Cob Enterprise build"
+          echo "===================="
+          echo "cob and popcorn_comp in this archive need a valid cob.lic."
+          echo "Put it next to the program, or set the COB_LICENSE environment variable."
+          echo "No license? Use the free build: https://cob.pixel-pulse.dev/download.html"
+        } > "staging/$ENT/ENTERPRISE-README.txt"
+        (cd staging && mkzip "../dist/$ENT.zip" "$ENT")
 
     - name: Attest Build Provenance
       uses: actions/attest-build-provenance@v4.2.2
       with:
-        subject-path: |
-          dist/cob-${{ matrix.goos }}-*.zip
+        subject-path: dist/${{ matrix.archive_name }}.zip
 
     - name: Attest Enterprise Build Provenance
       if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
       uses: actions/attest-build-provenance@v4.2.2
       with:
-        subject-path: |
-          dist/cob-enterprise-${{ matrix.goos }}-*.zip
+        subject-path: dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip
 
     - name: Generate individual hash and text fragment
       shell: bash
@@ -489,36 +465,28 @@ jobs:
         . tools/ci/portable.sh
         set -euo pipefail
         cd dist
+        sha256 "${{ matrix.archive_name }}.zip" > "${{ matrix.archive_name }}.zip.sha256"
+        sha256 "${{ matrix.archive_name }}.zip" > "${{ matrix.archive_name }}.zip.hashfrag"
 
-        hash_arch() {
-          local ARCH_LABEL="$1"
-          local ARCHIVE="cob-${{ matrix.goos }}-${ARCH_LABEL}"
-          sha256 "${ARCHIVE}.zip" > "${ARCHIVE}.zip.sha256"
-          sha256 "${ARCHIVE}.zip" > "${ARCHIVE}.zip.hashfrag"
+        # Debug-symbol archive of the free build.
+        sha256 "${{ matrix.archive_name }}-symbols.zip" > "${{ matrix.archive_name }}-symbols.zip.sha256"
+        sha256 "${{ matrix.archive_name }}-symbols.zip" > "${{ matrix.archive_name }}-symbols.zip.hashfrag"
 
-          sha256 "${ARCHIVE}-symbols.zip" > "${ARCHIVE}-symbols.zip.sha256"
-          sha256 "${ARCHIVE}-symbols.zip" > "${ARCHIVE}-symbols.zip.hashfrag"
+        # Embeddable package, named by `make embed` as
+        # cob-<VERSION>-embed-<goos>-<goarch>.zip.
+        for f in cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip; do
+          [ -e "$f" ] || continue
+          sha256 "$f" > "$f.sha256"
+          sha256 "$f" > "$f.hashfrag"
+        done
 
-          for f in cob-*-embed-${{ matrix.goos }}-${ARCH_LABEL}.zip; do
-            [ -e "$f" ] || continue
-            sha256 "$f" > "$f.sha256"
-            sha256 "$f" > "$f.hashfrag"
-          done
-
-          for f in cob-enterprise-${{ matrix.goos }}-${ARCH_LABEL}.zip \
-                   cob-*-embed_enterprise-${{ matrix.goos }}-${ARCH_LABEL}.zip; do
-            [ -e "$f" ] || continue
-            sha256 "$f" > "$f.sha256"
-            sha256 "$f" > "$f.hashfrag"
-          done
-        }
-
-        if [ "${{ matrix.goos }}" = "darwin" ]; then
-          hash_arch "arm64"
-          hash_arch "amd64"
-        else
-          hash_arch "${{ matrix.goarch }}"
-        fi
+        # Enterprise zip + enterprise embeddable package (if built).
+        for f in cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip \
+                 cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip; do
+          [ -e "$f" ] || continue
+          sha256 "$f" > "$f.sha256"
+          sha256 "$f" > "$f.hashfrag"
+        done
 
     - name: Upload temporary matrix artifacts
       uses: actions/upload-artifact@v4
@@ -526,31 +494,40 @@ jobs:
         name: artifact-${{ matrix.archive_name }}
         if-no-files-found: ignore
         path: |
-          dist/cob-${{ matrix.goos }}-*.zip
-          dist/cob-${{ matrix.goos }}-*.zip.sha256
-          dist/cob-${{ matrix.goos }}-*.zip.hashfrag
-          dist/cob-*-embed-${{ matrix.goos }}-*.zip
-          dist/cob-*-embed-${{ matrix.goos }}-*.zip.sha256
-          dist/cob-*-embed-${{ matrix.goos }}-*.zip.hashfrag
+          dist/${{ matrix.archive_name }}.zip
+          dist/${{ matrix.archive_name }}.zip.sha256
+          dist/${{ matrix.archive_name }}.zip.hashfrag
+          dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip
+          dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip.sha256
+          dist/cob-*-embed-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
 
+    # Debug symbols of the free build. Named artifact-symbols-* so the release job
+    # publishes them, while the deb job (artifact-cob-linux-*) never sees them.
     - name: Upload debug symbols
       uses: actions/upload-artifact@v4
       with:
         name: artifact-symbols-${{ matrix.archive_name }}
         if-no-files-found: error
         path: |
-          dist/cob-${{ matrix.goos }}-*-symbols.zip
-          dist/cob-${{ matrix.goos }}-*-symbols.zip.sha256
-          dist/cob-${{ matrix.goos }}-*-symbols.zip.hashfrag
+          dist/${{ matrix.archive_name }}-symbols.zip
+          dist/${{ matrix.archive_name }}-symbols.zip.sha256
+          dist/${{ matrix.archive_name }}-symbols.zip.hashfrag
 
+    # Enterprise symbols are NOT named artifact-*: the release job must not publish
+    # them (they name the license-check code). Download them from the run instead.
     - name: Upload Enterprise debug symbols
       if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
       uses: actions/upload-artifact@v4
       with:
         name: symbols-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}
         if-no-files-found: error
-        path: dist/cob-enterprise-${{ matrix.goos }}-*-symbols.zip
+        path: dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}-symbols.zip
 
+    # Enterprise files get their OWN artifact. Its name does not match the
+    # deb job's `artifact-cob-linux-*` pattern, and the apt-repo job only
+    # downloads `artifact-cob-deb`, so enterprise binaries can never reach
+    # the .deb or the apt repository. The release job's `artifact-*`
+    # pattern does pick it up, so they are published with the release.
     - name: Upload Enterprise matrix artifacts
       if: ${{ hashFiles('keys/drm_pubkeys.txt') != '' }}
       uses: actions/upload-artifact@v4
@@ -558,12 +535,12 @@ jobs:
         name: artifact-cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}
         if-no-files-found: ignore
         path: |
-          dist/cob-enterprise-${{ matrix.goos }}-*.zip
-          dist/cob-enterprise-${{ matrix.goos }}-*.zip.sha256
-          dist/cob-enterprise-${{ matrix.goos }}-*.zip.hashfrag
-          dist/cob-*-embed_enterprise-${{ matrix.goos }}-*.zip
-          dist/cob-*-embed_enterprise-${{ matrix.goos }}-*.zip.sha256
-          dist/cob-*-embed_enterprise-${{ matrix.goos }}-*.zip.hashfrag
+          dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip
+          dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.sha256
+          dist/cob-enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
+          dist/cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip
+          dist/cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.sha256
+          dist/cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
 
   # ---------------------------------------------------------------------
   # Setup wizards (installer/). One per platform; macOS builds both arm64
@@ -613,7 +590,7 @@ jobs:
     - name: Download this platform's release archive
       uses: actions/download-artifact@v4
       with:
-        name: ${{ matrix.runner == 'macos-26' && 'artifact-cob-darwin' || format('artifact-{0}', matrix.payload) }}
+        name: artifact-${{ matrix.payload }}
         path: payload-in
 
     - name: Use it as the wizard's payload
@@ -1096,7 +1073,7 @@ jobs:
         done
         {
           echo "### apt repository for ${VERSION}"
-          echo "Upload the contents of the \`apt-repo\` artifact to \`https://downloads.pixel-pulse.dev/apt/\`, keeping the \`dists/\` and \`pool/\\` folders."
+          echo "Upload the contents of the \`apt-repo\` artifact to \`https://downloads.pixel-pulse.dev/apt/\`, keeping the \`dists/\` and \`pool/\` folders."
         } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Remove the signing key from the runner
