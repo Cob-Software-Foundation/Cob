@@ -148,8 +148,8 @@ jobs:
             full_build: false
 
           # ---------------- macOS ----------------
-          # GitHub retired the macOS 14 (arm64) and 13 (Intel) images; these are the
-          # labels its runner-images README lists today (arm64 and Intel macOS 15).
+          # Both arm64 and x86_64 (amd64) Darwin builds run on macos-15 (arm64),
+          # cross-compiling x86_64-apple-darwin with the macOS SDK and clang.
           - goos: darwin
             goarch: arm64
             runner: macos-15
@@ -167,15 +167,15 @@ jobs:
 
           - goos: darwin
             goarch: amd64
-            runner: macos-15-intel
-            toolchain: clang-arch
+            runner: macos-15
+            toolchain: cross-arch
             cc: clang
             cflags: "-arch x86_64"
             output_name: cob
             farmer_output_name: farmer
             popcorn_output_name: popcorn_comp
             archive_name: cob-darwin-amd64
-            rust_target: ""
+            rust_target: "x86_64-apple-darwin"
             zig_target: x86_64-macos
             zig_ext: tarxz
             full_build: true
@@ -269,10 +269,15 @@ jobs:
         TARGETARG=()
         [ -n "$RT" ] && TARGETARG=(TARGET="$RT")
 
+        BARN_MAKE_ARGS=()
         # Linkers and C compilers for the targets that need a cross toolchain.
         # (Cargo reads CARGO_TARGET_<TRIPLE>_LINKER; the `cc` crate -- which
-        # compiles SQLite for pantry -- reads CC_<triple>.)
+        # compiles SQLite for pantry -- reads CC_<triple> and CFLAGS_<triple>.)
         case "$RT" in
+          x86_64-apple-darwin)
+            export CC_x86_64_apple_darwin="clang"
+            export CFLAGS_x86_64_apple_darwin="-arch x86_64"
+            BARN_MAKE_ARGS=(CFLAGS="-arch x86_64") ;;
           armv7-unknown-linux-gnueabihf)
             export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
             export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc ;;
@@ -309,7 +314,7 @@ jobs:
 
         if [ "${{ matrix.full_build }}" = "true" ]; then
           # barn (raylib windows) needs a display stack, so only the full builds have it
-          make stdlib-barn ${TARGETARG[@]+"${TARGETARG[@]}"}
+          make stdlib-barn ${TARGETARG[@]+"${TARGETARG[@]}"} ${BARN_MAKE_ARGS[@]+"${BARN_MAKE_ARGS[@]}"}
           make embed ${TARGETARG[@]+"${TARGETARG[@]}"} EMBED_SUF="-${{ matrix.goos }}-${{ matrix.goarch }}"
           cp bin/cob-*-embed-*.zip "dist/"
         fi
@@ -533,10 +538,11 @@ jobs:
           dist/cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
 
   # ---------------------------------------------------------------------
-  # Setup wizards (installer/). One per platform, built natively on its own
-  # runner. Each embeds THAT platform's release archive from the matrix above
-  # (the wizard strips the archive's wrapper folder), so the installer and the
-  # zip always carry the same files.
+  # Setup wizards (installer/). One per platform; macOS builds both arm64
+  # and x86_64 on macos-15 (cross-compiling x86_64-apple-darwin). Each
+  # embeds THAT platform's release archive from the matrix above (the wizard
+  # strips the archive's wrapper folder), so the installer and the zip
+  # always carry the same files.
   #
   #   Windows  Cob-<version>-Setup-windows-amd64.exe
   #   macOS    Cob-<version>-Setup-macos-<arm64|amd64>.dmg  (Cob Setup.app inside)
@@ -559,14 +565,17 @@ jobs:
           - name: windows-amd64
             runner: windows-2022
             payload: cob-windows-amd64
+            rust_target: ""
             ext: exe
           - name: macos-arm64
             runner: macos-15
             payload: cob-darwin-arm64
+            rust_target: ""
             ext: dmg
           - name: macos-amd64
-            runner: macos-15-intel
+            runner: macos-15
             payload: cob-darwin-amd64
+            rust_target: "x86_64-apple-darwin"
             ext: dmg
     steps:
     - uses: actions/checkout@v6
@@ -593,6 +602,9 @@ jobs:
       run: |
         rustup toolchain install stable --profile minimal
         rustup default stable
+        if [ -n "${{ matrix.rust_target }}" ]; then
+          rustup target add "${{ matrix.rust_target }}"
+        fi
         cargo --version
 
     - name: Build the wizard
@@ -600,7 +612,12 @@ jobs:
       working-directory: installer
       run: |
         if [ "$RUNNER_OS" = "macOS" ]; then export MACOSX_DEPLOYMENT_TARGET=11.0; fi
-        cargo build --release
+        if [ -n "${{ matrix.rust_target }}" ]; then
+          export CFLAGS_x86_64_apple_darwin="-arch x86_64"
+          cargo build --release --target "${{ matrix.rust_target }}"
+        else
+          cargo build --release
+        fi
 
     - name: Package it
       shell: bash
@@ -612,8 +629,13 @@ jobs:
         if [ "$RUNNER_OS" = "Windows" ]; then
           cp target/release/cob_installer.exe "$OUT"
         else
+          if [ -n "${{ matrix.rust_target }}" ]; then
+            BIN_PATH="target/${{ matrix.rust_target }}/release/cob_installer"
+          else
+            BIN_PATH="target/release/cob_installer"
+          fi
           # run through bash so a lost executable bit (zip / web uploads drop it) cannot break the build
-          bash tools/package_macos.sh target/release/cob_installer "$OUT"
+          bash tools/package_macos.sh "$BIN_PATH" "$OUT"
         fi
         ls -l dist
 
