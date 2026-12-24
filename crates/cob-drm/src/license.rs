@@ -253,7 +253,7 @@ fn parse_date_end_of_day(s: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d) * 86400 + 86399)
 }
 
-fn today_utc() -> String {
+pub(crate) fn today_utc() -> String {
     let secs = now();
     let (y, m, d) = civil_from_days(secs.div_euclid(86400));
     format!("{:04}-{:02}-{:02}", y, m, d)
@@ -529,6 +529,10 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded, (LicError, Option<License
             return check_file(&p, &raw, machine.as_deref());
         }
     }
+    // no cob.lic anywhere: an online activation saved by a previous run
+    if let Some(r) = crate::activation::load_saved(machine.as_deref()) {
+        return r;
+    }
     Err((LicError::NotFound, None))
 }
 
@@ -541,7 +545,13 @@ static CURRENT: Mutex<Option<License>> = Mutex::new(None);
 /// no nagging) -- except for the one-line note the first time a license binds
 /// itself to this machine, because that edits a file the user owns.
 pub fn require(tool: &str) -> i32 {
-    match load(None) {
+    let mut result = load(None);
+    // nothing found at all: let the person activate online (terminal prompt, or
+    // $COB_ACTIVATION_KEY), then look again
+    if matches!(&result, Err((LicError::NotFound, _))) && crate::activation::try_activate(tool) {
+        result = load(None);
+    }
+    match result {
         Ok(loaded) => {
             if loaded.newly_bound {
                 eprintln!(
@@ -573,7 +583,7 @@ pub fn require(tool: &str) -> i32 {
                 _ => {}
             }
             eprintln!(
-                "  Looked for: $COB_LICENSE, ./cob.lic, per-user config dir, /etc/cob/cob.lic\n  The free build needs no license: https://cob.pixel-pulse.dev/download.html"
+                "  Looked for: $COB_LICENSE, ./cob.lic, per-user config dir, /etc/cob/cob.lic, a saved activation (cob.act)\n  Have an activation key? Run this in a terminal to enter it, or set COB_ACTIVATION_KEY.\n  The free build needs no license: https://cob.pixel-pulse.dev/download.html"
             );
             1
         }

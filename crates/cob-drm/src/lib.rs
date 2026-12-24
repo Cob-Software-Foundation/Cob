@@ -5,11 +5,12 @@
 //! `cob_sign` (the maintainer's signing tool) uses it too, for the same file
 //! format and the same machine id.
 
+pub mod activation;
 pub mod eddsa;
 pub mod license;
 pub mod machine;
 
 pub use license::{
     b64decode, b64encode, current, decide_binding, feature_enabled, load, require, search_paths, verify_text, write_binding,
-    Bind, BindDecision, LicError, License, Loaded, Verified, EMBEDDED_KEYS,
+    Bind, BindDecision, LicError, License, Loaded, Verified, ACTIVATION_KEYS, EMBEDDED_KEYS,
 };

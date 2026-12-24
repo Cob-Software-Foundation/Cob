@@ -24,7 +24,7 @@ members = [
 exclude = ["stdlib-rs/barn"]
 
 [workspace.package]
-version = "1.0.0-rc1"
+version = "1.0.0"
 edition = "2021"
 license-file = "LICENSE.md"
 repository = "https://github.com/Cob-Software-Foundation/Cob"

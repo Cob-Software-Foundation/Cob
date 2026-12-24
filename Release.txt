@@ -1,8 +1,8 @@
-# Cob Language v1.0.0-rc1 (release candidate)
+# Cob Language v1.0.0
 
 ## Overview
 
-A release candidate for 1.0.0. Please try it and report problems at
+The first stable release of Cob. Please report problems at
 https://github.com/Cob-Software-Foundation/Cob/issues.
 
 **Crash reporting.** Cob can now report its own crashes. A new program,
@@ -34,10 +34,14 @@ turn a crash dump from `cob_crash` into function names and source lines; you do 
 need them to run Cob. Linux and Windows archives hold `<name>.debug` files, macOS
 archives hold `<name>.dSYM`; `cob_interp.*` belongs to the `cob` program.
 
+**Online activation (Enterprise build).** With no `cob.lic`, the Enterprise tools
+now ask for an activation key in the terminal (or read `COB_ACTIVATION_KEY`),
+trade it with the license server for a signed license and remember it. See
+`ENTERPRISE.md`. It needs the license server's public key in
+`keys/activation_pubkeys.txt` before it works.
+
 ## Notes
 
-- This is a pre-release: the Windows and macOS crash paths have not been exercised
-  on those systems yet; the Linux path is covered by `tools/tests/crash.sh`.
-- The debug-symbol archives are new in this release candidate and have only been
-  built on Linux so far, like the crash reporter.
-- The Debian package version is `1.0.0~rc1`, so the final 1.0.0 upgrades it.
+- The Windows and macOS crash paths and the debug-symbol archives have so far only
+  been exercised on Linux; the Linux crash path is covered by `tools/tests/crash.sh`.
+- The Debian package version is `1.0.0` and upgrades any `1.0.0~rcN` release candidate.

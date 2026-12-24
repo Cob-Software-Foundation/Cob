@@ -1,0 +1,9 @@
+# Cob Enterprise ONLINE ACTIVATION server PUBLIC keys -- safe to commit.
+# One "<key_id> <64 hex chars>" per line. These are standard Ed25519 keys (the
+# license server signs with a stock Ed25519 library), NOT the offline license
+# keys in drm_pubkeys.txt. With no key here, online activation is disabled.
+#
+# Print the public key of the server's data/licenses/ed25519.key with:
+#   python3 -c "import sys;from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K;from cryptography.hazmat.primitives import serialization as s;print(K.from_private_bytes(open(sys.argv[1],'rb').read()).publsic_key().public_bytes(s.Encoding.Raw,s.PublicFormat.Raw).hex())" data/licenses/ed25519.key
+# then add:  1 <that hex>
+1 3159f66d71a893b76c02a565c3ef5847d5c4b1aae470e445db15bad57e902f7d

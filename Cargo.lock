@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "almanac"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
  "libc",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "bushel"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]
@@ -64,11 +64,11 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cob-abi"
-version = "1.0.0-rc1"
+version = "1.0.0"
 
 [[package]]
 name = "cob-core"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
  "libloading",
@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "cob-drm"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "blake2",
  "curve25519-dalek",
@@ -86,11 +86,11 @@ dependencies = [
 
 [[package]]
 name = "cob_crash"
-version = "1.0.0-rc1"
+version = "1.0.0"
 
 [[package]]
 name = "cob_interp"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
  "cob-core",
@@ -100,14 +100,14 @@ dependencies = [
 
 [[package]]
 name = "cob_sign"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-drm",
 ]
 
 [[package]]
 name = "cob_stdlib"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "almanac",
  "bushel",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "cornmath"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "farmer"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-core",
  "sha2",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "furrow"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]
@@ -240,14 +240,14 @@ dependencies = [
 
 [[package]]
 name = "granary"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]
 
 [[package]]
 name = "kernels"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "pantry"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cc",
  "cob-abi",
@@ -294,7 +294,7 @@ checksum = "9245c6e7c5a6bcdd7977fdf6d1e1c67f4cc2d0d58c041df0ea5940953033e6ca"
 
 [[package]]
 name = "popcorn_comp"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
  "cob-core",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "porch"
-version = "1.0.0-rc1"
+version = "1.0.0"
 dependencies = [
  "cob-abi",
 ]

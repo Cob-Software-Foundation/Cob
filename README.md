@@ -95,7 +95,7 @@ pop(fact(10))
 ### The REPL
 ```
 $ cob_interp
-Cob 1.0.0-rc1 REPL -- :help for help, :quit or Ctrl-D to leave
+Cob 1.0.0 REPL -- :help for help, :quit or Ctrl-D to leave
 cob> 1 + 2
 3
 cob> set x = 10

@@ -23,7 +23,7 @@ export default function Home() {
     <>
       <section className="hero">
         <div>
-          <p className="tag">v{VERSION} release candidate</p>
+          <p className="tag">v{VERSION}</p>
           <h1>Small scripts.<br />Real binaries.</h1>
           <p className="lede">
             Cob is a corn-themed language that boots fast, compiles to a standalone native

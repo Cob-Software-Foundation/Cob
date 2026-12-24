@@ -70,6 +70,38 @@ file.
   file read-only into the container.
 * A reinstalled OS usually gets a new machine id, so the license needs reissuing.
 
+## Online activation (activation keys)
+
+Besides a `cob.lic` file, an Enterprise build can be unlocked with an
+**activation key** from the Pixel-Pulse license server. When no license is found
+anywhere, the tool asks for the key in the terminal:
+
+    $ cob_interp hello.cob
+    [cob_interp] This is a Cob Enterprise build and no license was found.
+      Enter your activation key to activate this computer (empty line to cancel).
+      Activation key: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
+      Activated: license COB-1a2b3c4d5e6f. You will not be asked again on this computer.
+
+* **No terminal** (CI, Docker, a service): set `COB_ACTIVATION_KEY=<key>` for the
+  first run instead. `COB_NO_PROMPT=1` turns the prompt off.
+* The answer is a license signed by the server. The tool checks the signature
+  against `keys/activation_pubkeys.txt` and saves it as `cob.act` in the
+  per-user config dir (`~/.config/cob/` or `%APPDATA%\cob\`; override with
+  `COB_ACTIVATION_FILE`). Later runs read that file and never contact the server.
+* The file records the machine it was activated on (the same machine id as
+  above), so copying it elsewhere stops working. As with first-run binding that
+  stops casual copying only; the server's activation counter is the real limit.
+* An activation unlocks everything (`features=*`), never expires, and shows the
+  plan and license id in the customer text. A `cob.lic` file, if present, wins.
+* The server address is `https://api.pixel-pulse.dev/v1/licenses/activate`;
+  `COB_LICENSE_URL` overrides it (https, or http only for localhost). Talking to
+  it uses the system `curl` (`curl.exe` on Windows 10 and later).
+
+**One-time setup:** the server signs with standard Ed25519 (not the BLAKE2b
+variant of `cob_sign`). Put its public key in `keys/activation_pubkeys.txt`
+(the file explains how to print it) and rebuild the enterprise binaries. Without
+a key there, online activation reports that it is off.
+
 ## Build the enterprise binaries
 
 Once `keys/drm_pubkeys.txt` exists, plain `make` builds everything -- the free
