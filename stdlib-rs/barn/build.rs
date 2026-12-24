@@ -4,6 +4,28 @@
 use std::path::Path;
 use std::process::Command;
 
+fn extract_arch_flags(args: &[std::ffi::OsString]) -> Vec<String> {
+    let mut flags = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].to_string_lossy().into_owned();
+        if arg == "-arch" {
+            flags.push(arg);
+            if i + 1 < args.len() {
+                i += 1;
+                flags.push(args[i].to_string_lossy().into_owned());
+            }
+        } else if arg.starts_with("-arch=")
+            || arg.starts_with("-m")
+            || arg.starts_with("--target")
+        {
+            flags.push(arg);
+        }
+        i += 1;
+    }
+    flags
+}
+
 fn main() {
     let raylib = Path::new("../../vendor/raylib/src");
     let raygui = Path::new("../../vendor/raygui/src");
@@ -14,39 +36,46 @@ fn main() {
     let windows = target.contains("windows");
     let mac = target.contains("apple");
 
+    // Clean any previous build artifacts in raylib so a stale archive or
+    // object file from another architecture is not reused.
+    let _ = Command::new("make")
+        .arg("-C")
+        .arg(raylib)
+        .arg("clean")
+        .status();
+
     let lib = raylib.join("libraylib.a");
-    if !lib.exists() {
-        // Build raylib with the SAME compiler and archiver Cargo uses for this
-        // target (CC_<target>, AR_<target>, ...). A bare `cc`/`ar` would pick the
-        // host's -- on a cross build (say 32-bit Windows from a 64-bit mingw) that
-        // produces a library of the wrong architecture.
-        let tool = cc::Build::new().get_compiler();
-        let cc_path = tool.path().to_string_lossy().into_owned();
-        let ar = cc::Build::new().get_archiver();
-        let ar_path = ar.get_program().to_string_lossy().into_owned();
-        // keep only the flags that choose the architecture (-m32, --target=...)
-        let arch_flags: Vec<String> = tool
-            .args()
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .filter(|a| a.starts_with("-m") || a.starts_with("--target"))
-            .collect();
-        let mut cflags = arch_flags;
-        if !windows {
-            cflags.insert(0, "-fPIC".to_string());
-        }
-        let mut cmd = Command::new("make");
-        cmd.arg("-C")
-            .arg(raylib)
-            .arg("PLATFORM=PLATFORM_DESKTOP")
-            .arg(format!("CC={}", cc_path))
-            .arg(format!("AR={}", ar_path));
-        if !cflags.is_empty() {
-            cmd.arg(format!("CUSTOM_CFLAGS={}", cflags.join(" ")));
-        }
-        let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
-        assert!(ok && lib.exists(), "building vendor/raylib failed (X11 + OpenGL dev headers installed?)");
+
+    // Build raylib with the SAME compiler and archiver Cargo uses for this
+    // target (CC_<target>, AR_<target>, ...). A bare `cc`/`ar` would pick the
+    // host's -- on a cross build (say 32-bit Windows from a 64-bit mingw or
+    // x86_64 from Apple Silicon) that produces a library of the wrong
+    // architecture.
+    let tool = cc::Build::new().get_compiler();
+    let cc_path = tool.path().to_string_lossy().into_owned();
+    let ar = cc::Build::new().get_archiver();
+    let ar_path = ar.get_program().to_string_lossy().into_owned();
+
+    let mut cflags = extract_arch_flags(tool.args());
+    if !windows {
+        cflags.insert(0, "-fPIC".to_string());
     }
+
+    let mut cmd = Command::new("make");
+    cmd.arg("-C")
+        .arg(raylib)
+        .arg("PLATFORM=PLATFORM_DESKTOP")
+        .arg(format!("CC={}", cc_path))
+        .arg(format!("AR={}", ar_path));
+    if !cflags.is_empty() {
+        cmd.arg(format!("CUSTOM_CFLAGS={}", cflags.join(" ")));
+    }
+
+    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+    assert!(
+        ok && lib.exists(),
+        "building vendor/raylib failed (X11 + OpenGL dev headers installed?)"
+    );
 
     cc::Build::new()
         .file("raygui_impl.c")
@@ -57,7 +86,10 @@ fn main() {
         .flag_if_supported("-w") // raygui.h is third-party; its warnings aren't ours
         .compile("raygui_impl");
 
-    println!("cargo:rustc-link-search=native={}", raylib.canonicalize().unwrap().display());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        raylib.canonicalize().unwrap().display()
+    );
     println!("cargo:rustc-link-lib=static=raylib");
     if windows {
         for l in ["opengl32", "gdi32", "winmm", "shell32"] {
