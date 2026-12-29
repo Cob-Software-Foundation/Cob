@@ -61,8 +61,8 @@ for t in $TARGETS; do
   case "$t" in
     linux/amd64)   APT="$APT libx11-dev libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev" ;;
     linux/386)     APT="$APT gcc-multilib"; RUST_TARGETS="$RUST_TARGETS i686-unknown-linux-gnu" ;;
-    linux/arm64)   APT="$APT gcc-aarch64-linux-gnu" ;;
-    linux/arm)     APT="$APT gcc-arm-linux-gnueabihf"; RUST_TARGETS="$RUST_TARGETS armv7-unknown-linux-gnueabihf" ;;
+    linux/arm64)   APT="$APT gcc-aarch64-linux-gnu libc6-dev-arm64-cross" ;;
+    linux/arm)     APT="$APT gcc-arm-linux-gnueabihf libc6-dev-armhf-cross"; RUST_TARGETS="$RUST_TARGETS armv7-unknown-linux-gnueabihf" ;;
     windows/amd64) APT="$APT gcc-mingw-w64-x86-64"; RUST_TARGETS="$RUST_TARGETS x86_64-pc-windows-gnu" ;;
     windows/386)   APT="$APT gcc-mingw-w64-i686"; RUST_TARGETS="$RUST_TARGETS i686-pc-windows-gnu"; WIN32_THREADS=1 ;;
     windows/arm64) LLVM_MINGW=1; RUST_TARGETS="$RUST_TARGETS aarch64-pc-windows-gnullvm" ;;
