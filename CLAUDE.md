@@ -160,3 +160,17 @@ runner when this file was written.
 - Third-party crate licenses are listed in `legal/RUST_DEPENDENCIES.md`;
   regenerate it from `cargo metadata` when `Cargo.lock` changes.
 - The project is PolyForm Noncommercial (`LICENSE.md`); keep the required notice.
+
+## Building and CI
+
+CI is deliberately thin: checkout, then two scripts. The same commands work on
+a GitHub runner, a Raspberry Pi or your own Linux PC.
+
+    ./install-deps --<os> --<arch>    # compilers, Rust target, cross tools (--dry-run to preview)
+    ./build.sh     --<os> --<arch>    # build, bundle zig, package, split symbols, checksums -> dist/
+
+`--linux --windows --darwin` x `--amd64 --386 --arm64 --arm`. Windows and macOS
+are cross-compiled from Linux (mingw-w64 / llvm-mingw; zig + cargo-zigbuild with a
+macOS SDK), so one Linux machine builds every target. `COB_SKIP_ZIG=1` skips
+bundling zig for quick local builds. The workflow only adds what needs GitHub
+itself: attestation and artifact upload.

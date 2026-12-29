@@ -12,5 +12,5 @@ pub mod machine;
 
 pub use license::{
     b64decode, b64encode, current, decide_binding, feature_enabled, load, require, search_paths, verify_text, write_binding,
-    Bind, BindDecision, LicError, License, Loaded, Verified, ACTIVATION_KEYS, EMBEDDED_KEYS,
+    Bind, BindDecision, LicError, License, LoadError, Loaded, Verified, ACTIVATION_KEYS, EMBEDDED_KEYS,
 };

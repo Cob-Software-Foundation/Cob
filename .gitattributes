@@ -1,1 +1,5 @@
 *.cob linguist-vendored
+install-deps text eol=lf
+build.sh text eol=lf
+tools/ci/*.sh text eol=lf
+Makefile text eol=lf

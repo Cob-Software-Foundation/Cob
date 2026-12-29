@@ -91,6 +91,13 @@ anywhere, the tool asks for the key in the terminal:
 * The file records the machine it was activated on (the same machine id as
   above), so copying it elsewhere stops working. As with first-run binding that
   stops casual copying only; the server's activation counter is the real limit.
+* **Leases and revocation.** The saved license is a lease the server signs with
+  the day it last vouched for it (`verified_day`). When it is more than a day
+  old, the tool asks the server (`POST /v1/licenses/verify`) for a fresh one; a
+  revoked license is refused on the spot. If the server can not be reached the
+  saved lease keeps working for 14 days, then the tool asks for an online check.
+  Revoking takes effect at the next daily check. Air-gapped sites should use an
+  offline `cob.lic` instead.
 * An activation unlocks everything (`features=*`), never expires, and shows the
   plan and license id in the customer text. A `cob.lic` file, if present, wins.
 * The server address is `https://api.pixel-pulse.dev/v1/licenses/activate`;

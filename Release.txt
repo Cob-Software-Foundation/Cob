@@ -40,6 +40,10 @@ trade it with the license server for a signed license and remember it. See
 `ENTERPRISE.md`. It needs the license server's public key in
 `keys/activation_pubkeys.txt` before it works.
 
+**License leases.** Online activations are now leases: the Enterprise tools check the
+license server once a day, refuse a revoked license, and work for up to 14 days
+offline. See `ENTERPRISE.md`.
+
 ## Notes
 
 - The Windows and macOS crash paths and the debug-symbol archives have so far only

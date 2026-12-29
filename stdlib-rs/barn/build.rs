@@ -61,10 +61,22 @@ fn main() {
         cflags.insert(0, "-fPIC".to_string());
     }
 
+    // raylib's Makefile works out the OS from the machine it runs on. When the
+    // target is another OS (Windows or macOS built on a Linux runner) that would
+    // pick X11, so name the target OS explicitly.
+    let platform_os = if windows {
+        "WINDOWS"
+    } else if mac {
+        "OSX"
+    } else {
+        "LINUX"
+    };
+
     let mut cmd = Command::new("make");
     cmd.arg("-C")
         .arg(raylib)
         .arg("PLATFORM=PLATFORM_DESKTOP")
+        .arg(format!("PLATFORM_OS={}", platform_os))
         .arg(format!("CC={}", cc_path))
         .arg(format!("AR={}", ar_path));
     if !cflags.is_empty() {
@@ -96,7 +108,7 @@ fn main() {
             println!("cargo:rustc-link-lib={}", l);
         }
     } else if mac {
-        for f in ["OpenGL", "Cocoa", "IOKit", "CoreAudio", "CoreVideo"] {
+        for f in ["OpenGL", "Cocoa", "IOKit", "CoreAudio", "CoreVideo", "QuartzCore"] {
             println!("cargo:rustc-link-lib=framework={}", f);
         }
     } else {

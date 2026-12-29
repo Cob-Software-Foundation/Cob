@@ -37,6 +37,9 @@
 # =========================================================================
 
 CARGO     ?= cargo
+# The cargo subcommand that builds. CI cross-compiles with `cargo zigbuild` (macOS) and
+# `cargo xwin build` (Windows): make CARGO_SUBCMD=zigbuild   /   make CARGO="cargo xwin"
+CARGO_SUBCMD ?= build
 BIN_DIR    = bin
 LIB_DIR    = $(BIN_DIR)/lib
 TARGET    ?=
@@ -144,7 +147,7 @@ $(LIB_DIR):
 
 # One cargo invocation builds every free tool and the stdlib modules.
 build:
-	$(CARGO) build --release $(CARGO_TARGET_FLAG) --workspace
+	$(CARGO) $(CARGO_SUBCMD) --release $(CARGO_TARGET_FLAG) --workspace
 
 cob_interp: build | $(BIN_DIR)
 	$(call install_bin,$(REL)/cob_interp$(EXE_SUF),$(BIN_DIR)/cob_interp$(EXE_SUF),$(SYM_DIR))
@@ -176,7 +179,7 @@ stdlib: build | $(LIB_DIR)
 # with raylib's own Makefile (position-independent) and compiles raygui through
 # a one-file C shim.
 stdlib-barn: | $(LIB_DIR)
-	cd stdlib-rs/barn && $(CARGO) build --release $(CARGO_TARGET_FLAG)
+	cd stdlib-rs/barn && $(CARGO) $(CARGO_SUBCMD) --release $(CARGO_TARGET_FLAG)
 	$(call install_bin,stdlib-rs/barn/target/$(if $(TARGET),$(TARGET)/,)release/$(SO_PREFIX)barn$(SO_EXT),$(LIB_DIR)/$(SO_PREFIX)barn$(SO_EXT),$(SYM_DIR))
 
 vendor-clean:
@@ -229,7 +232,7 @@ cob_interp_db: cob_interp stdlib
 # machine-bound cob.lic at startup (see ENTERPRISE.md).
 enterprise: | $(BIN_DIR) $(LIB_DIR)
 	@test -f keys/drm_pubkeys.txt || { echo "enterprise needs keys/drm_pubkeys.txt (your PUBLIC key) -- see ENTERPRISE.md"; exit 1; }
-	$(CARGO) build --release $(CARGO_TARGET_FLAG) --target-dir target/enterprise \
+	$(CARGO) $(CARGO_SUBCMD) --release $(CARGO_TARGET_FLAG) --target-dir target/enterprise \
 		-p cob_interp -p popcorn_comp --features cob_interp/enterprise,popcorn_comp/enterprise
 	$(call install_bin,target/enterprise/$(if $(TARGET),$(TARGET)/,)release/cob_interp$(EXE_SUF),$(BIN_DIR)/cob_interp_enterprise$(EXE_SUF),$(SYM_DIR_ENT))
 	$(call install_bin,target/enterprise/$(if $(TARGET),$(TARGET)/,)release/popcorn_comp$(EXE_SUF),$(BIN_DIR)/popcorn_comp_enterprise$(EXE_SUF),$(SYM_DIR_ENT))

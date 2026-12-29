@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Installs what ./build.sh needs, on a Debian/Ubuntu machine (a CI runner, a
+# Raspberry Pi, your own PC). Windows and macOS builds are cross-compiled from
+# Linux, so this is the only machine type you need.
+#
+#   ./install-deps --<os> --<arch>   only what that target needs
+#   ./install-deps --<os>            everything for that OS
+#   ./install-deps                   everything, for every target
+#   ./install-deps --dry-run ...     print what would be done, change nothing
+#
+#   os:   --linux --windows --darwin       (--macos = --darwin)
+#   arch: --amd64 --386 --arm64 --arm      (--arm32 = --arm)
+#
+# Downloaded toolchains go to $COB_BUILD_CACHE (default ~/.cache/cob-build),
+# where ./build.sh finds them again.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# ---- pinned versions (change here) -------------------------------------------
+LLVM_MINGW_VERSION="${LLVM_MINGW_VERSION:-20260421}"   # Windows arm64 compiler
+ZIGLANG_VERSION="${ZIGLANG_VERSION:-0.17.1}"           # zig, for the macOS builds ...
+ZIGBUILD_VERSION="${ZIGBUILD_VERSION:-0.25.1}"         # ... through cargo-zigbuild (the tested pair)
+# NOTE: Apple's SDK licence only allows its use on Apple hardware. The default
+# below is a community mirror; to use your own copy set MACOS_SDK_URL (a .tar.xz
+# of MacOSX*.sdk) and MACOS_SDK_SHA256.
+MACOS_SDK_URL="${MACOS_SDK_URL:-https://github.com/joseluisq/macosx-sdks/releases/download/14.5/MacOSX14.5.sdk.tar.xz}"
+MACOS_SDK_SHA256="${MACOS_SDK_SHA256:-6e146275d19f027faa2e8354da5e0267513abf013b8f16ad65a231653a2b1c5d}"
+CACHE="${COB_BUILD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cob-build}"
+
+ALL_TARGETS="linux/amd64 linux/386 linux/arm64 linux/arm windows/amd64 windows/386 windows/arm64 darwin/arm64 darwin/amd64"
+
+die() { echo "install-deps: $*" >&2; exit 1; }
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+OS="" ARCH="" DRY=0
+for a in "$@"; do
+  case "$a" in
+    --linux|--windows) OS="${a#--}" ;;
+    --darwin|--macos) OS="darwin" ;;
+    --amd64|--386|--arm64|--arm) ARCH="${a#--}" ;;
+    --arm32) ARCH="arm" ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "unknown option: $a" ;;
+  esac
+done
+
+TARGETS=""
+for t in $ALL_TARGETS; do
+  [ -z "$OS" ] || [ "${t%/*}" = "$OS" ] || continue
+  [ -z "$ARCH" ] || [ "${t#*/}" = "$ARCH" ] || continue
+  TARGETS="$TARGETS $t"
+done
+[ -n "$TARGETS" ] || die "no such target: ${OS:-any}/${ARCH:-any}"
+
+# ---- what the chosen targets need ----------------------------------------------
+APT="build-essential make curl zip unzip xz-utils ca-certificates pkg-config git"
+RUST_TARGETS=""
+LLVM_MINGW=0 MACOS=0 WIN32_THREADS=0
+for t in $TARGETS; do
+  case "$t" in
+    linux/amd64)   APT="$APT libx11-dev libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev" ;;
+    linux/386)     APT="$APT gcc-multilib"; RUST_TARGETS="$RUST_TARGETS i686-unknown-linux-gnu" ;;
+    linux/arm64)   APT="$APT gcc-aarch64-linux-gnu" ;;
+    linux/arm)     APT="$APT gcc-arm-linux-gnueabihf"; RUST_TARGETS="$RUST_TARGETS armv7-unknown-linux-gnueabihf" ;;
+    windows/amd64) APT="$APT gcc-mingw-w64-x86-64"; RUST_TARGETS="$RUST_TARGETS x86_64-pc-windows-gnu" ;;
+    windows/386)   APT="$APT gcc-mingw-w64-i686"; RUST_TARGETS="$RUST_TARGETS i686-pc-windows-gnu"; WIN32_THREADS=1 ;;
+    windows/arm64) LLVM_MINGW=1; RUST_TARGETS="$RUST_TARGETS aarch64-pc-windows-gnullvm" ;;
+    darwin/arm64)  MACOS=1; RUST_TARGETS="$RUST_TARGETS aarch64-apple-darwin" ;;
+    darwin/amd64)  MACOS=1; RUST_TARGETS="$RUST_TARGETS x86_64-apple-darwin" ;;
+  esac
+done
+[ "$MACOS" = 1 ] && APT="$APT llvm-18 python3-pip"
+
+# ---- run, or just say what would run ------------------------------------------------
+say() { echo "==> $*"; }
+run() {
+  if [ "$DRY" = 1 ]; then echo "    would run: $*"; else "$@"; fi
+}
+
+say "targets:${TARGETS}"
+[ "$(uname -s)" = "Linux" ] || die "this script supports Linux only (Windows and macOS builds are cross-compiled from Linux)"
+command -v apt-get >/dev/null 2>&1 || die "apt-get not found: this script supports Debian/Ubuntu. Install by hand: ${APT}"
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+  command -v sudo >/dev/null 2>&1 || die "run as root or install sudo"
+  SUDO="sudo"
+fi
+
+# 1. system packages
+# shellcheck disable=SC2086  # $APT is a deliberate word list
+say "system packages:${APT:+ $(echo $APT | tr ' ' '\n' | sort -u | tr '\n' ' ')}"
+run $SUDO apt-get update -qq
+# shellcheck disable=SC2046,SC2086
+run $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $(echo $APT | tr ' ' '\n' | sort -u | tr '\n' ' ')
+
+# Rust's i686-pc-windows-gnu wants mingw's win32 thread model; Ubuntu defaults
+# to posix, which would make the .exe need extra DLLs.
+if [ "$WIN32_THREADS" = 1 ]; then
+  say "mingw i686: win32 thread model"
+  run $SUDO update-alternatives --set i686-w64-mingw32-gcc /usr/bin/i686-w64-mingw32-gcc-win32
+fi
+
+# 2. Rust (rustup if we have to install it) and the cross targets
+if ! command -v cargo >/dev/null 2>&1; then
+  say "installing Rust with rustup"
+  if [ "$DRY" = 1 ]; then echo "    would run: curl https://sh.rustup.rs | sh -s -- -y --profile minimal"
+  else curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal; PATH="$HOME/.cargo/bin:$PATH"; fi
+fi
+for rt in $RUST_TARGETS; do
+  say "rust target $rt"
+  if [ "$DRY" = 1 ]; then echo "    would add it (rustup target add $rt)"
+  elif command -v rustup >/dev/null 2>&1; then rustup target add "$rt"
+  elif [ -d "$(rustc --print sysroot)/lib/rustlib/$rt" ]; then echo "    already installed"
+  else die "rust target $rt is not installed and rustup is not available"; fi
+done
+
+# 3. Windows arm64: llvm-mingw (clang for aarch64 mingw)
+if [ "$LLVM_MINGW" = 1 ]; then
+  dist="llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64"
+  say "llvm-mingw ${LLVM_MINGW_VERSION} -> $CACHE/llvm-mingw"
+  [ "$(uname -m)" = "x86_64" ] || die "the llvm-mingw download is x86-64 only; build Windows arm64 on an x86-64 machine"
+  if [ -x "$CACHE/llvm-mingw/bin/aarch64-w64-mingw32-clang" ]; then echo "    already there"
+  else
+    run mkdir -p "$CACHE"
+    run curl -fsSL -o "$CACHE/llvm-mingw.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/${dist}.tar.xz"
+    run tar xf "$CACHE/llvm-mingw.tar.xz" -C "$CACHE"
+    run rm -rf "$CACHE/llvm-mingw"
+    run mv "$CACHE/$dist" "$CACHE/llvm-mingw"
+    run rm -f "$CACHE/llvm-mingw.tar.xz"
+  fi
+fi
+
+# 4. macOS: zig + cargo-zigbuild, and the SDK (frameworks for raylib)
+if [ "$MACOS" = 1 ]; then
+  say "zig ${ZIGLANG_VERSION} + cargo-zigbuild ${ZIGBUILD_VERSION}"
+  have_zig="$(python3 -m ziglang version 2>/dev/null || true)"
+  if command -v cargo-zigbuild >/dev/null 2>&1 && [ "$have_zig" = "$ZIGLANG_VERSION" ]; then echo "    already installed"
+  else
+    # newer pip refuses system-wide installs without this flag; older pip does not know it
+    # shellcheck disable=SC2086
+    run $SUDO pip3 install --break-system-packages "ziglang==${ZIGLANG_VERSION}" "cargo-zigbuild==${ZIGBUILD_VERSION}" \
+      || run $SUDO pip3 install "ziglang==${ZIGLANG_VERSION}" "cargo-zigbuild==${ZIGBUILD_VERSION}"
+  fi
+  say "macOS SDK -> $CACHE/macos-sdk"
+  if compgen -G "$CACHE/macos-sdk/MacOSX*.sdk" >/dev/null; then echo "    already there"
+  else
+    run mkdir -p "$CACHE/macos-sdk"
+    run curl -fsSL -o "$CACHE/macos-sdk.tar.xz" "$MACOS_SDK_URL"
+    if [ "$DRY" = 1 ]; then echo "    would verify sha256 $MACOS_SDK_SHA256"
+    else echo "$MACOS_SDK_SHA256  $CACHE/macos-sdk.tar.xz" | sha256sum -c - ; fi
+    run tar xf "$CACHE/macos-sdk.tar.xz" -C "$CACHE/macos-sdk"
+    run rm -f "$CACHE/macos-sdk.tar.xz"
+  fi
+fi
+
+say "done. Next: ./build.sh --<os> --<arch>"

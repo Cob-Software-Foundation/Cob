@@ -141,7 +141,7 @@ fn split_license(t: &[u8]) -> Option<(usize, usize)> {
 /// only ever has '=' as trailing padding, so it can never look like this.
 fn is_trailer_line(line: &str) -> bool {
     let Some((k, v)) = line.split_once('=') else { return false };
-    !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && v.bytes().next().map_or(false, |c| c != b'=')
+    !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && v.bytes().next().is_some_and(|c| c != b'=')
 }
 
 /// Splits the part after `---` into (base64 signature, trailer key/values).
@@ -210,7 +210,7 @@ pub fn b64encode(data: &[u8]) -> String {
 // ---- dates ----------------------------------------------------------------------
 
 /// Days since 1970-01-01 (proleptic Gregorian).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -465,26 +465,35 @@ fn verify_embedded(raw: &[u8]) -> Result<Verified, LicError> {
     Err(LicError::UnknownKey)
 }
 
+/// Why a license could not be loaded: the error, plus the license if it was
+/// readable (to say whose it is). Boxed so `Result<Loaded, LoadError>` stays small.
+pub type LoadError = Box<(LicError, Option<License>)>;
+
+fn fail(e: LicError, lic: Option<License>) -> LoadError {
+    Box::new((e, lic))
+}
+
 /// Full check of one license file, including binding (and the first-run write).
-/// `Err((error, license-if-known))`.
-fn check_file(path: &Path, raw: &[u8], machine_id: Option<&str>) -> Result<Loaded, (LicError, Option<License>)> {
-    let v = verify_embedded(raw).map_err(|e| (e, None))?;
+fn check_file(path: &Path, raw: &[u8], machine_id: Option<&str>) -> Result<Loaded, LoadError> {
+    let v = verify_embedded(raw).map_err(|e| fail(e, None))?;
     if v.expired {
-        return Err((LicError::Expired, Some(v.lic)));
+        return Err(fail(LicError::Expired, Some(v.lic)));
     }
     match decide_binding(&v, machine_id) {
         BindDecision::Allowed => Ok(Loaded { lic: v.lic, path: path.to_path_buf(), newly_bound: false }),
-        BindDecision::Refused(e) => Err((e, Some(v.lic))),
+        BindDecision::Refused(e) => Err(fail(e, Some(v.lic))),
         BindDecision::BindNow => {
-            let me = machine_id.expect("BindNow implies a machine id");
-            write_binding(path, raw, me).map_err(|e| (LicError::BindFailed(e.to_string()), Some(v.lic.clone())))?;
+            let Some(me) = machine_id else {
+                return Err(fail(LicError::NoMachineId, Some(v.lic)));
+            };
+            write_binding(path, raw, me).map_err(|e| fail(LicError::BindFailed(e.to_string()), Some(v.lic.clone())))?;
             // prove it stuck: re-read and confirm the record is really in the file
             let again = read_license_file(path).and_then(|b| verify_embedded(&b).ok());
             match again {
                 Some(v2) if v2.bound_machine.as_deref() == Some(me) => {
                     Ok(Loaded { lic: v.lic, path: path.to_path_buf(), newly_bound: true })
                 }
-                _ => Err((LicError::BindFailed("the file does not keep the change".into()), Some(v.lic))),
+                _ => Err(fail(LicError::BindFailed("the file does not keep the change".into()), Some(v.lic))),
             }
         }
     }
@@ -521,7 +530,7 @@ pub fn search_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Finds, verifies and (on first run of a `bind=machine` license) binds a license.
-pub fn load(explicit: Option<&Path>) -> Result<Loaded, (LicError, Option<License>)> {
+pub fn load(explicit: Option<&Path>) -> Result<Loaded, LoadError> {
     let machine = machine::id_hash();
     for p in search_paths(explicit) {
         // $COB_LICENSE / explicit paths that exist but are bad are errors, not "keep looking"
@@ -533,7 +542,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded, (LicError, Option<License
     if let Some(r) = crate::activation::load_saved(machine.as_deref()) {
         return r;
     }
-    Err((LicError::NotFound, None))
+    Err(fail(LicError::NotFound, None))
 }
 
 // ---- the startup gate ------------------------------------------------------------------------
@@ -548,11 +557,12 @@ pub fn require(tool: &str) -> i32 {
     let mut result = load(None);
     // nothing found at all: let the person activate online (terminal prompt, or
     // $COB_ACTIVATION_KEY), then look again
-    if matches!(&result, Err((LicError::NotFound, _))) && crate::activation::try_activate(tool) {
+    if matches!(&result, Err(f) if matches!(f.0, LicError::NotFound)) && crate::activation::try_activate(tool) {
         result = load(None);
     }
     match result {
         Ok(loaded) => {
+            let mut lic = loaded.lic;
             if loaded.newly_bound {
                 eprintln!(
                     "[{}] note: this license is now bound to this machine (recorded in {})",
@@ -560,10 +570,26 @@ pub fn require(tool: &str) -> i32 {
                     loaded.path.display()
                 );
             }
-            *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(loaded.lic);
+            // A license that came from an online activation is a lease: check it
+            // with the server when it is a day old (a revoked license stops here).
+            if crate::activation::is_saved_path(&loaded.path) {
+                match crate::activation::ensure_fresh(tool, &loaded.path) {
+                    Ok(Some(fresh)) => lic = fresh,
+                    Ok(None) => {}
+                    Err(why) => {
+                        eprintln!(
+                            "[{}] error: this is a Cob Enterprise build and its online license can not be used.\n  reason: {}",
+                            tool, why
+                        );
+                        return 1;
+                    }
+                }
+            }
+            *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(lic);
             0
         }
-        Err((e, lic)) => {
+        Err(failure) => {
+            let (e, lic) = *failure;
             eprintln!(
                 "[{}] error: this is a Cob Enterprise build and it needs a valid license.\n  reason: {}",
                 tool,
