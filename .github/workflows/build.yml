@@ -129,18 +129,16 @@ jobs:
           dist/cob-*-embed_enterprise-${{ matrix.goos }}-${{ matrix.goarch }}.zip.hashfrag
 
   # ---------------------------------------------------------------------
-  # Setup wizards (installer/). One per platform; macOS builds both arm64
-  # and x86_64 on macos-26 (cross-compiling x86_64-apple-darwin). Each
-  # embeds THAT platform's release archive from the matrix above (the wizard
-  # strips the archive's wrapper folder), so the installer and the zip
-  # always carry the same files.
+  # Setup wizards (installer/). Builds the Windows wizard on windows-2022
+  # without waiting on macOS runners. Each embeds THAT platform's release
+  # archive from the matrix above (the wizard strips the archive's wrapper
+  # folder), so the installer and the zip always carry the same files.
   #
   #   Windows  Cob-<version>-Setup-windows-amd64.exe
-  #   macOS    Cob-<version>-Setup-macos-<arm64|amd64>.dmg  (Cob Setup.app inside)
   #
-  # Unsigned: Windows SmartScreen and macOS Gatekeeper will each ask the user to
-  # approve it once. The files are named artifact-installer-* so the release job
-  # publishes them, while the deb job (artifact-cob-linux-*) never sees them.
+  # Unsigned: Windows SmartScreen will ask the user to approve it once.
+  # The files are named artifact-installer-* so the release job publishes
+  # them, while the deb job (artifact-cob-linux-*) never sees them.
   # ---------------------------------------------------------------------
   installer:
     needs: build
@@ -152,13 +150,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The installer wizards still need a real macOS runner (egui + hdiutil for the
-        # .dmg), and those are the slow ones to get -- so pull requests only build the
-        # Windows wizard, and the two macOS ones run when releasing (pushes to main).
         include: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"name":"windows-amd64","runner":"windows-2022","payload":"cob-windows-amd64","rust_target":"","ext":"exe"}]'
-          || '[{"name":"windows-amd64","runner":"windows-2022","payload":"cob-windows-amd64","rust_target":"","ext":"exe"},{"name":"macos-arm64","runner":"macos-26","payload":"cob-darwin-arm64","rust_target":"","ext":"dmg"},{"name":"macos-amd64","runner":"macos-26","payload":"cob-darwin-amd64","rust_target":"x86_64-apple-darwin","ext":"dmg"}]') }}
+          ${{ fromJSON('[{"name":"windows-amd64","runner":"windows-2022","payload":"cob-windows-amd64","rust_target":"","ext":"exe"}]') }}
     steps:
     - uses: actions/checkout@v6
       with:
